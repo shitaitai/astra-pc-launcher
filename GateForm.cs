@@ -1,0 +1,602 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Windows.Forms;
+
+namespace Zogos
+{
+    // =====================================================================
+    //  门厅：资源获取的第一步，两扇门
+    //   - 创世神界门（一源）：内置数据源，直接用
+    //   - 二源通道         ：社区仓库，需要钥匙卡，下载扣耐久
+    //  另含签到表、钥匙卡展示、在线活动
+    // =====================================================================
+
+    public class GateDoor : Control
+    {
+        public string Title = "";
+        public string Sub = "";
+        public string Badge = "";
+        public Color Accent = Color.FromArgb(226, 74, 130);
+        public bool Locked;
+        public float Glow;          // 0..1，鼠标悬停时上升
+
+        public GateDoor()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); Cursor = Cursors.Hand; }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
+            int rad = 18;
+
+            using (GraphicsPath path = Round(r, rad))
+            {
+                // 底色：从门缝透出的光
+                using (LinearGradientBrush bg = new LinearGradientBrush(r,
+                    Color.FromArgb(255, 10, 18, 34), Color.FromArgb(255, 6, 10, 20), 90f))
+                {
+                    ColorBlend blend = new ColorBlend(3);
+                    blend.Colors = new Color[] {
+                        Color.FromArgb(255, Mix(Color.FromArgb(10, 18, 34), Accent, 0.10f + Glow * 0.10f)),
+                        Color.FromArgb(255, 7, 12, 24),
+                        Color.FromArgb(255, 4, 7, 16) };
+                    blend.Positions = new float[] { 0f, 0.55f, 1f };
+                    bg.InterpolationColors = blend;
+                    g.FillPath(bg, path);
+                }
+
+                // 描边光
+                using (Pen p = new Pen(Color.FromArgb(Locked ? 90 : (int)(120 + Glow * 90), Accent), Locked ? 1f : 1.6f))
+                    g.DrawPath(p, path);
+
+                // 门后的竖向光带（中间一束）
+                int gx = Width / 2;
+                using (LinearGradientBrush beam = new LinearGradientBrush(
+                    new Rectangle(gx - 60, 0, 120, Height), Color.FromArgb(0, Accent), Color.FromArgb((int)(26 + Glow * 26), Accent), 0f))
+                {
+                    ColorBlend cb = new ColorBlend(3);
+                    cb.Colors = new Color[] { Color.FromArgb(0, Accent), Color.FromArgb((int)(30 + Glow * 40), Accent), Color.FromArgb(0, Accent) };
+                    cb.Positions = new float[] { 0f, 0.5f, 1f };
+                    beam.InterpolationColors = cb;
+                    g.FillRectangle(beam, new Rectangle(gx - 60, 1, 120, Height - 2));
+                }
+            }
+
+            // 菱形徽记
+            int cx = Width / 2, cy = 62;
+            Point[] dia = new Point[] {
+                new Point(cx, cy - 26), new Point(cx + 20, cy), new Point(cx, cy + 26), new Point(cx - 20, cy) };
+            using (LinearGradientBrush dg = new LinearGradientBrush(new Rectangle(cx - 20, cy - 26, 40, 52), Accent, Color.White, 60f))
+            {
+                g.FillPolygon(dg, dia);
+            }
+
+            // 标题
+            using (Font ft = Fonts.B(17f))
+            using (StringFormat sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                g.DrawString(Title, ft, Brushes.White, new RectangleF(0, 104, Width, 34), sf);
+            }
+            using (Font fs = Fonts.F(9f))
+            using (StringFormat sf2 = new StringFormat())
+            {
+                sf2.Alignment = StringAlignment.Center;
+                g.DrawString(Sub, fs, new SolidBrush(Color.FromArgb(190, 205, 225)), new RectangleF(0, 142, Width, 24), sf2);
+                if (Badge.Length > 0)
+                    g.DrawString(Badge, fs, new SolidBrush(Color.FromArgb(215, Accent)), new RectangleF(0, Height - 46, Width, 24), sf2);
+            }
+        }
+
+        private static Color Mix(Color a, Color b, float t)
+        {
+            return Color.FromArgb(
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
+        private static GraphicsPath Round(Rectangle r, int rad)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    public class GateForm : Form
+    {
+        private Settings _st;
+        private PackContext _ctx;
+
+        private GateDoor _doorA, _doorB;
+        private Label _lbTitle, _lbHint, _lbCardName, _lbCardUses, _lbCheckTitle, _lbCheckNote, _lbActTitle, _lbActBody, _lbStatus;
+        private Panel _cardBox;
+        private Image _cardArt;
+        private ZButton _btnActivate, _btnBuy, _btnCheckIn, _btnActRefresh, _btnBack, _btnShop;
+        private PackFeedForm _feed;
+
+        /// <summary>资源页下完极简包，把压缩包路径抛给主窗。</summary>
+        public event Action<string> MiniPackZipRequested;
+        private CustomOrderForm _shop;
+
+        private float _fade;
+        private Timer _anim;
+
+        public bool Embedded;
+
+        public GateForm(Settings st, PackContext ctx)
+        {
+            _st = st;
+            _ctx = ctx;
+            Text = L.T("整合包资源获取");
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(1120, 760);
+            MinimumSize = new Size(980, 680);
+            BackColor = Color.FromArgb(4, 7, 16);
+            Font = Fonts.F(9f);
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+            try
+            {
+                Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Zogos.GateCard.png");
+                if (s != null) { _cardArt = Image.FromStream(s); }
+            }
+            catch { }
+
+            _lbTitle = new Label();
+            _lbTitle.Text = L.T("整合包资源获取");
+            _lbTitle.Font = Fonts.B(15f);
+            _lbTitle.ForeColor = Pal.Accent;
+            Controls.Add(_lbTitle);
+
+            _lbHint = new Label();
+            _lbHint.Text = L.T("选一扇门进入。两扇门后面是同一份资源表，区别在数据来源。");
+            _lbHint.Font = Fonts.F(9f);
+            _lbHint.ForeColor = Pal.TextSub;
+            Controls.Add(_lbHint);
+
+            _doorA = new GateDoor();
+            _doorA.Title = L.T("创世神界门");
+            _doorA.Sub = L.T("内置数据源 · 直接可用 · 一分钟内更新");
+            _doorA.Badge = L.T("一源 · 无需钥匙");
+            _doorA.Accent = Color.FromArgb(226, 74, 130);
+            _doorA.Click += delegate(object s, EventArgs e) { OpenDoor(false); };
+            Controls.Add(_doorA);
+
+            _doorB = new GateDoor();
+            _doorB.Title = L.T("二源通道");
+            _doorB.Sub = L.T("社区自建仓库 · 需要钥匙卡 · 下载扣耐久");
+            _doorB.Badge = SecondGate.State.HasKey ? L.T("二源 · 已持卡") : L.T("二源 · 暂无钥匙卡");
+            _doorB.Accent = Color.FromArgb(64, 196, 214);
+            if (!SecondGate.State.HasKey) _doorB.Locked = true;
+            _doorB.Click += delegate(object s, EventArgs e) { OpenDoor(true); };
+            Controls.Add(_doorB);
+
+            // 二源通道内的二级界面：整合包定制铺
+            _btnShop = MkBtn(L.T("进入定制铺 ›"), 150, 30, Color.FromArgb(120, 84, 40));
+            _btnShop.Click += delegate(object s, EventArgs e) { OpenShop(); };
+            Controls.Add(_btnShop);
+            _btnShop.BringToFront();
+
+            // 钥匙卡
+            _cardBox = new Panel();
+            _cardBox.BackColor = Color.FromArgb(8, 13, 26);
+            _cardBox.Paint += delegate(object s, PaintEventArgs e)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                if (_cardArt != null)
+                {
+                    e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    e.Graphics.DrawImage(_cardArt, new Rectangle(0, 0, _cardBox.Width, _cardBox.Height));
+                }
+                using (Pen p = new Pen(Color.FromArgb(90, SecondGate.State.IsPermanent ? Color.FromArgb(255, 214, 130) : Color.FromArgb(120, 200, 230)), 1.2f))
+                    e.Graphics.DrawRectangle(p, 0, 0, _cardBox.Width - 1, _cardBox.Height - 1);
+            };
+            Controls.Add(_cardBox);
+
+            _lbCardName = new Label();
+            _lbCardName.Font = Fonts.B(10.5f);
+            _lbCardName.ForeColor = Color.White;
+            Controls.Add(_lbCardName);
+
+            _lbCardUses = new Label();
+            _lbCardUses.Font = Fonts.F(9f);
+            _lbCardUses.ForeColor = Pal.TextSub;
+            Controls.Add(_lbCardUses);
+
+            _btnActivate = MkBtn(L.T("激活钥匙卡…"), 118, 30, Color.FromArgb(60, 66, 90));
+            _btnActivate.Click += delegate(object s, EventArgs e) { Activate(); };
+            Controls.Add(_btnActivate);
+
+            _btnBuy = MkBtn(L.T("获取正式钥匙卡"), 136, 30, Color.FromArgb(226, 74, 130));
+            _btnBuy.Click += delegate(object s, EventArgs e) { OpenUrl(SecondGate.PurchaseUrl); };
+            Controls.Add(_btnBuy);
+
+            // 签到
+            _lbCheckTitle = new Label();
+            _lbCheckTitle.Text = L.T("二源签到表");
+            _lbCheckTitle.Font = Fonts.B(10.5f);
+            _lbCheckTitle.ForeColor = Color.White;
+            Controls.Add(_lbCheckTitle);
+
+            _lbCheckNote = new Label();
+            _lbCheckNote.Font = Fonts.F(9f);
+            _lbCheckNote.ForeColor = Pal.TextSub;
+            Controls.Add(_lbCheckNote);
+
+            _btnCheckIn = MkBtn(L.T("今日签到"), 112, 32, Color.FromArgb(40, 164, 122));
+            _btnCheckIn.Click += delegate(object s, EventArgs e) { DoCheckIn(); };
+            Controls.Add(_btnCheckIn);
+
+            // 在线活动
+            _lbActTitle = new Label();
+            _lbActTitle.Text = L.T("在线活动");
+            _lbActTitle.Font = Fonts.B(10.5f);
+            _lbActTitle.ForeColor = Color.White;
+            Controls.Add(_lbActTitle);
+
+            _lbActBody = new Label();
+            _lbActBody.Font = Fonts.F(9f);
+            _lbActBody.ForeColor = Color.FromArgb(196, 208, 226);
+            _lbActBody.AutoEllipsis = false;
+            Controls.Add(_lbActBody);
+
+            _btnActRefresh = MkBtn(L.T("刷新活动"), 100, 26, Color.FromArgb(52, 58, 80));
+            _btnActRefresh.Click += delegate(object s, EventArgs e) { LoadActivity(); };
+            Controls.Add(_btnActRefresh);
+
+            _lbStatus = new Label();
+            _lbStatus.Font = Fonts.B(9f);
+            _lbStatus.ForeColor = Color.FromArgb(252, 253, 255);
+            _lbStatus.AutoEllipsis = true;
+            Controls.Add(_lbStatus);
+
+            _btnBack = MkBtn(L.T("‹ 返回门厅"), 104, 28, Color.FromArgb(52, 58, 80));
+            _btnBack.Visible = false;
+            _btnBack.Click += delegate(object s, EventArgs e) { CloseFeed(); };
+            Controls.Add(_btnBack);
+
+            Resize += delegate(object s, EventArgs e) { LayoutAll(); };
+            Shown += delegate(object s, EventArgs e)
+            {
+                LayoutAll();
+                RefreshCard();
+                LoadActivity();
+                // 调试用：直接落到定制铺（ZOGOS_SHOP=1）或二源通道（ZOGOS_SECOND=1）
+                if (Environment.GetEnvironmentVariable("ZOGOS_SHOP") == "1") OpenShop();
+                else if (Environment.GetEnvironmentVariable("ZOGOS_SECOND") == "1") OpenDoor(true);
+            };
+
+            _anim = new Timer();
+            _anim.Interval = 16;
+            _anim.Tick += delegate(object s, EventArgs e)
+            {
+                _fade += 0.05f;
+                if (_fade >= 1f) { _fade = 1f; _anim.Stop(); }
+                _doorA.Glow = _fade * 0.35f;
+                _doorB.Glow = _fade * 0.35f;
+                _doorA.Invalidate(); _doorB.Invalidate();
+            };
+            _anim.Start();
+        }
+
+        private ZButton MkBtn(string text, int w, int h, Color back)
+        {
+            ZButton b = new ZButton();
+            b.Text = text;
+            b.SetFont(Fonts.B(9f));
+            b.BackNormal = back;
+            b.BackHover = Lighten(back, 0.12f);
+            b.BackDown = Lighten(back, -0.12f);
+            b.TextColor = Color.White;
+            b.BorderColor = back;
+            b.Size = new Size(w, h);
+            return b;
+        }
+
+        private static Color Lighten(Color c, float t)
+        {
+            int f = (int)(255 * t);
+            return Color.FromArgb(
+                Math.Max(0, Math.Min(255, c.R + f)),
+                Math.Max(0, Math.Min(255, c.G + f)),
+                Math.Max(0, Math.Min(255, c.B + f)));
+        }
+
+        private void LayoutAll()
+        {
+            int w = ClientSize.Width, h = ClientSize.Height;
+            _lbTitle.Bounds = new Rectangle(26, 14, 460, 30);
+            _lbHint.Bounds = new Rectangle(26, 44, w - 52, 22);
+
+            int gap = 22;
+            int dw = (w - 52 - gap) / 2;
+            int dh = Math.Max(180, Math.Min(230, (h - 420) / 2 + 60));
+            _doorA.Bounds = new Rectangle(26, 76, dw, dh);
+            _doorB.Bounds = new Rectangle(26 + dw + gap, 76, dw, dh);
+            _btnShop.Bounds = new Rectangle(_doorB.Left + dw / 2 - 75, _doorB.Bottom - 44, 150, 30);
+
+            int cy = 76 + dh + 18;
+            int ch = Math.Max(120, Math.Min(160, h - cy - 220));
+            int cw = (int)(ch * 1.587f);
+            _cardBox.Bounds = new Rectangle(26, cy, cw, ch);
+            _lbCardName.Bounds = new Rectangle(cw + 44, cy + 6, w - cw - 90, 24);
+            _lbCardUses.Bounds = new Rectangle(cw + 44, cy + 32, w - cw - 90, 22);
+            _btnActivate.Bounds = new Rectangle(cw + 44, cy + 62, 118, 30);
+            _btnBuy.Bounds = new Rectangle(cw + 170, cy + 62, 136, 30);
+
+            int rx = cw + 44;
+            _lbCheckTitle.Bounds = new Rectangle(rx, cy + 104, 260, 24);
+            _lbCheckNote.Bounds = new Rectangle(rx, cy + 128, w - rx - 30, 22);
+            _btnCheckIn.Bounds = new Rectangle(w - 26 - 112, cy + 100, 112, 32);
+            // 签到格子在 Paint 里画，不占控件
+
+            int ay = cy + ch + 14;
+            _lbActTitle.Bounds = new Rectangle(26, ay, 200, 24);
+            _btnActRefresh.Bounds = new Rectangle(w - 26 - 100, ay - 2, 100, 26);
+            _lbActBody.Bounds = new Rectangle(26, ay + 26, w - 52, Math.Max(40, h - ay - 78));
+            _lbStatus.Bounds = new Rectangle(26, h - 34, w - 52, 22);
+            _btnBack.Bounds = new Rectangle(w - 130, h - 40, 104, 28);
+
+            _lbTitle.Visible = !Embedded || _feed == null;
+            _lbHint.Visible = _lbTitle.Visible;
+            _doorA.Visible = _feed == null && _shop == null;
+            _doorB.Visible = _feed == null && _shop == null;
+            _btnShop.Visible = _feed == null && _shop == null;
+            _btnBack.Visible = _feed != null || _shop != null;
+        }
+
+        private void RefreshCard()
+        {
+            _lbCardName.Text = SecondGate.CardLabel();
+            _lbCardUses.Text = SecondGate.UsesLabel() + L.T("　·　积分 ") + SecondGate.State.Points
+                + L.T("　·　连续签到 ") + SecondGate.Streak() + L.T(" 天");
+            _lbCheckNote.Text = SecondGate.CheckedToday()
+                ? (L.T("今天已签到。再签 ") + SecondGate.DaysToNextReward() + L.T(" 天可再领一张仿制钥匙卡。"))
+                : (L.T("每天签到 +10 积分；满 ") + SecondGate.DaysPerReward + L.T(" 天送一张仿制钥匙卡（+") + SecondGate.InitialUses + L.T(" 耐久）。"));
+            if (_btnCheckIn != null) _btnCheckIn.Text = SecondGate.CheckedToday() ? L.T("已签到") : L.T("今日签到");
+            _doorB.Badge = SecondGate.State.HasKey ? L.T("二源 · 已持卡") : L.T("二源 · 暂无钥匙卡");
+            _doorB.Locked = !SecondGate.State.HasKey;
+            _doorB.Invalidate();
+            if (_cardBox != null) _cardBox.Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            // 签到表：7 个格子画在下半区，避免额外控件
+            if (_lbCheckTitle == null || _feed != null) return;
+            int rx = _lbCheckTitle.Left;
+            int y = _lbCheckTitle.Top + 50;
+            bool[] days = SecondGate.Last7();
+            int cell = 34, gap = 8;
+            for (int i = 0; i < 7; i++)
+            {
+                Rectangle r = new Rectangle(rx + i * (cell + gap), y, cell, cell);
+                bool on = days[i];
+                bool today = (i == 6);
+                using (SolidBrush b = new SolidBrush(on ? Color.FromArgb(40, 164, 122) : Color.FromArgb(18, 24, 38)))
+                    e.Graphics.FillRectangle(b, r);
+                using (Pen p = new Pen(today ? Color.FromArgb(226, 74, 130) : Color.FromArgb(56, 66, 88), today ? 1.6f : 1f))
+                    e.Graphics.DrawRectangle(p, r);
+                using (Font f = Fonts.F(8f))
+                using (StringFormat sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    e.Graphics.DrawString(on ? "✓" : (i + 1).ToString(), f,
+                        new SolidBrush(on ? Color.White : Color.FromArgb(140, 156, 180)), r, sf);
+                }
+            }
+        }
+
+        private void DoCheckIn()
+        {
+            CheckInResult r = SecondGate.CheckIn();
+            if (r.AlreadyToday)
+            {
+                _lbStatus.Text = L.T("今天已经签过了。");
+                RefreshCard();
+                return;
+            }
+            _lbStatus.Text = r.GotCard
+                ? (L.T("签到成功，连签 ") + r.Streak + L.T(" 天。满 ") + SecondGate.DaysPerReward + L.T(" 天奖励已到账：+1 张仿制钥匙卡。"))
+                : (L.T("签到成功，连签 ") + r.Streak + L.T(" 天，积分 +10。再签 ") + SecondGate.DaysToNextReward() + L.T(" 天可领卡。"));
+            RefreshCard();
+            Invalidate();
+        }
+
+        private void Activate()
+        {
+            using (GateActivateForm f = new GateActivateForm())
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                string msg;
+                bool ok = SecondGate.Redeem(f.Code, out msg);
+                MessageBox.Show(this, msg, L.T("激活钥匙卡"), MessageBoxButtons.OK,
+                    ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                if (ok) { RefreshCard(); _lbStatus.Text = msg; }
+            }
+        }
+
+        private void LoadActivity()
+        {
+            string url = SecondGate.ActivityUrl(_st);
+            if (string.IsNullOrEmpty(url))
+            {
+                _lbActBody.Text = L.T("（还没接活动接口）\r\n后台发布的活动会显示在这里：新整合包上线、限时活动、签到加码。\r\n接口地址填在设置里，或者随二源通道地址一起下发。");
+                return;
+            }
+            string err;
+            List<string> list = SecondGate.FetchActivity(url, out err);
+            if (list.Count == 0)
+            {
+                _lbActBody.Text = L.T("活动暂时拉不到：") + (err == null ? L.T("无内容") : err);
+                return;
+            }
+            System.Text.StringBuilder sb = new System.Text.StringBuilder();
+            for (int i = 0; i < list.Count && i < 6; i++) sb.AppendLine("· " + list[i]);
+            _lbActBody.Text = sb.ToString();
+        }
+
+        private void OpenDoor(bool second)
+        {
+            if (second)
+            {
+                if (!SecondGate.State.HasKey)
+                {
+                    _lbStatus.Text = L.T("还没有钥匙卡。签到满 7 天可领仿制卡，或用正式卡激活。");
+                    return;
+                }
+            }
+            try
+            {
+                _feed = new PackFeedForm(_st, _ctx);
+                _feed.Embedded = true;
+                _feed.SecondMode = second;
+                _feed.TopLevel = false;
+                _feed.FormBorderStyle = FormBorderStyle.None;
+                _feed.Dock = DockStyle.Fill;
+                // 极简包下完：关掉资源页，回主窗走安装流程（主窗负责进度与落盘）
+                _feed.ZipReady += delegate(object s2, EventArgs e2)
+                {
+                    string zip = _feed == null ? "" : _feed.ReadyZipPath;
+                    if (string.IsNullOrEmpty(zip)) return;
+                    try { CloseFeed(); } catch { }
+                    if (MiniPackZipRequested != null) MiniPackZipRequested(zip);                };
+                Controls.Add(_feed);
+                _feed.Show();
+                _feed.BringToFront();
+                _btnBack.BringToFront();
+                LayoutAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(L.T("打开资源页失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开：") + ex.Message, L.T("资源获取"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CloseFeed()
+        {
+            if (_shop != null)
+            {
+                try { _shop.Dispose(); } catch { }
+                _shop = null;
+            }
+            if (_feed != null)
+            {
+                try { _feed.Dispose(); } catch { }
+                _feed = null;
+            }
+            LayoutAll();
+            RefreshCard();
+            Invalidate();
+        }
+
+        private void OpenShop()
+        {
+            try
+            {
+                _shop = new CustomOrderForm(_st, _ctx);
+                _shop.Embedded = true;
+                _shop.TopLevel = false;
+                _shop.FormBorderStyle = FormBorderStyle.None;
+                _shop.Dock = DockStyle.Fill;
+                Controls.Add(_shop);
+                _shop.Show();
+                _shop.BringToFront();
+                _btnBack.BringToFront();
+                LayoutAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(L.T("打开定制铺失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开定制铺：") + ex.Message, L.T("整合包定制服务"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void OpenUrl(string url)
+        {
+            try { System.Diagnostics.Process.Start(url); }
+            catch (Exception ex) { _lbStatus.Text = L.T("打不开链接：") + ex.Message; }
+        }
+    }
+
+    /// <summary>激活码输入窗：不写入任何日志，输完即弃。</summary>
+    public class GateActivateForm : Form
+    {
+        public string Code = "";
+        private TextBox _txt;
+
+        public GateActivateForm()
+        {
+            Text = L.T("激活钥匙卡");
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            StartPosition = FormStartPosition.CenterParent;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ClientSize = new Size(420, 190);
+            BackColor = Color.FromArgb(8, 13, 26);
+            Font = Fonts.F(9f);
+
+            Label lb = new Label();
+            lb.Text = L.T("输入钥匙卡激活码，输入后立即生效，不联网。");
+            lb.ForeColor = Color.FromArgb(190, 205, 225);
+            lb.Bounds = new Rectangle(20, 16, 380, 40);
+            Controls.Add(lb);
+
+            _txt = new TextBox();
+            _txt.Bounds = new Rectangle(20, 62, 380, 26);
+            _txt.BackColor = Color.FromArgb(4, 7, 16);
+            _txt.ForeColor = Color.White;
+            _txt.BorderStyle = BorderStyle.FixedSingle;
+            _txt.Font = Fonts.F(10f);
+            Controls.Add(_txt);
+
+            ZButton ok = Make(L.T("激活"), Color.FromArgb(226, 74, 130));
+            ok.Bounds = new Rectangle(20, 110, 180, 34);
+            ok.Click += delegate(object s, EventArgs e) { Code = _txt.Text; DialogResult = DialogResult.OK; Close(); };
+            Controls.Add(ok);
+
+            ZButton cancel = Make(L.T("取消"), Color.FromArgb(52, 58, 80));
+            cancel.Bounds = new Rectangle(220, 110, 180, 34);
+            cancel.Click += delegate(object s, EventArgs e) { DialogResult = DialogResult.Cancel; Close(); };
+            Controls.Add(cancel);
+
+            Shown += delegate(object s, EventArgs e) { _txt.Focus(); };
+        }
+
+        private ZButton Make(string text, Color back)
+        {
+            ZButton b = new ZButton();
+            b.Text = text;
+            b.SetFont(Fonts.B(9.5f));
+            b.BackNormal = back;
+            b.BackHover = back;
+            b.BackDown = back;
+            b.TextColor = Color.White;
+            b.BorderColor = back;
+            return b;
+        }
+    }
+}

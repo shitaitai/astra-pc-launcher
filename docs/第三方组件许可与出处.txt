@@ -1,0 +1,42 @@
+内置组件许可与出处说明
+================================================================
+
+一、Steam++（现名 Watt Toolkit）
+----------------------------------------------------------------
+  项目主页 : https://github.com/BeyondDimension/SteamTools
+  官网     : https://steampp.net
+  许可证   : GNU General Public License v3.0 (GPL-3.0)
+  许可证全文: https://github.com/BeyondDimension/SteamTools/blob/develop/LICENSE
+  源码获取 : https://github.com/BeyondDimension/SteamTools
+             （也可用 git clone https://github.com/BeyondDimension/SteamTools.git）
+
+  随本启动器分发的是官方发布的、未经修改的便携版构建：
+
+      文件名 : Steam++_v3.3.0_win_x64_aot.7z
+      版本   : 3.3.0
+      发布页 : https://github.com/BeyondDimension/SteamTools/releases/tag/3.3.0
+      SHA256 : 1755A0085712BEA1A389DB5445AF13F1D48AB39CC713DF061AA67F60D27BF26D
+
+  按 GPL-3.0 要求：分发二进制时需随附本许可证副本。
+  本文件所在目录（tools\steam\licenses\）请一并放入 GPL-3.0 全文，
+  文件名建议 SteamTools-GPL-3.0.txt，内容从上面的「许可证全文」地址下载即可。
+  启动器只以独立进程方式调用它，不修改、不内联、不静态链接其代码。
+
+
+二、steamcmd
+----------------------------------------------------------------
+  发布方   : Valve Corporation
+  下载地址 : https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip
+  说明     : Steam 命令行客户端（Steam Console Client）。
+             启动器以 `+login anonymous +workshop_download_item <appid> <id> validate`
+             方式调用，只用于匿名下载公开的创意工坊内容。
+  使用条款 : https://store.steampowered.com/subscriber_agreement/
+             随启动器分发前，请确认与 Valve 的 Steam 订户协议/再分发条款不冲突；
+             不确定时，可改为「首次使用时从 Valve 官方地址下载」策略
+             （启动器已内置该回退路径，见 SteamCmdInstall.Ensure 的联网分支）。
+
+
+三、本启动器自身的代码
+----------------------------------------------------------------
+  新增文件（SteamBundle.cs / SteamAccelForm.cs / WorkshopBrowserForm.cs 等）
+  属本项目管理方所有，遵循项目原有授权。它们不包含上述第三方组件的源码。
