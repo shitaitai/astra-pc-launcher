@@ -184,10 +184,18 @@ namespace Zogos
                 _phase += 0.015f;
                 try
                 {
-                    if (_tabs != null) { _tabs.Phase = _phase; _tabs.Invalidate(); }
+                    // 只把相位喂给导航条：它自己的 16ms 时钟会按「脏区」局部刷新（扫光条 + 正在缓动的条目）。
+                    // 这里以前每帧 _tabs.Invalidate() 整条全刷，把 60fps 全条重绘 + 后面二十多个字形的路径描边白跑一遍，
+                    // 是「打开要等好久 / 界面一直卡」的元凶之一。
+                    if (_tabs != null) _tabs.Phase = _phase;
                     if (_tick % 6 == 0)   // 10fps：光晕呼吸给这么高就够了
                     {
-                        if (_rightPanel != null) { _rightPanel.Phase = _phase; _rightPanel.Invalidate(); }
+                        // SeeThrough 的右面板（主页那种全透明渐变板）根本不画 Phase 相关的东西，刷了也白刷
+                        if (_rightPanel != null && !_rightPanel.SeeThrough)
+                        {
+                            _rightPanel.Phase = _phase;
+                            _rightPanel.Invalidate();
+                        }
                     }
                 }
                 catch { }
@@ -196,6 +204,7 @@ namespace Zogos
             FormClosed += delegate(object s, FormClosedEventArgs e) { try { _animTimer.Stop(); _animTimer.Dispose(); } catch { } try { if (_videoTimer != null) { _videoTimer.Stop(); _videoTimer.Dispose(); } } catch { } try { if (_pageAnim != null) { _pageAnim.Stop(); _pageAnim.Dispose(); } } catch { } try { if (_wallNext != null) _wallNext.Dispose(); } catch { } try { if (_wall != null) _wall.Dispose(); } catch { } };
 
             Log.Added += OnLogLine;
+            Activated += delegate(object s, EventArgs e) { ForceSweep(); };
             Resize += delegate(object s, EventArgs e) { DoLayout(); if (_loading != null) _loading.Bounds = ClientRectangle; };
             Move += delegate(object s, EventArgs e) { if (_susu != null && _susu.Visible) _susu.PlaceNear(this); };
             Load += delegate(object s, EventArgs e) { DoLayout(); OnLoaded(); };
@@ -756,10 +765,10 @@ namespace Zogos
             _wall.SetFrameSize(ClientSize.Width, ClientSize.Height);
             _wall.Host = this;
             _wall.Advanced += WallAdvanced;
-            // 解码器晚 900ms 起：让首屏（静态层、导航、主页白板）先画完并响应用户，
-            // 再让 24fps 的解码 + 切片合成进场，避免启动期两件事抢同一个 UI 线程
+            // 解码器晚一点起（2 秒）：让首屏（静态层、导航、主页白板、模组索引）先画完并响应用户，
+            // 再让 24fps 的解码 + 切片合成进场 —— 启动期它们抢同一个 UI 线程时，实测首屏会被拖到十几秒才肯响应
             System.Windows.Forms.Timer st = new System.Windows.Forms.Timer();
-            st.Interval = 900;
+            st.Interval = 2000;
             st.Tick += delegate(object s2, EventArgs e2)
             {
                 st.Stop(); st.Dispose();
@@ -774,6 +783,10 @@ namespace Zogos
             try
             {
                 if (!IsHandleCreated || IsDisposed) return;
+                // 新手引导的遮罩浮窗盖在上面时：背景视频根本看不见，别合成（把 UI 线程让给引导）
+                if (_tour != null && !_tour.IsDisposed) return;
+                // 窗口不在前台（用户在干别的）：背景也看不见，停止切片合成，省 CPU
+                if (!IsForeground()) return;
                 _wallFrames++;
                 if (_wallFrames <= 3 || _wallFrames == 10 || _wallFrames == 30) Boot.Mark("wall-frame-" + _wallFrames);
 
@@ -782,7 +795,7 @@ namespace Zogos
                 // 所以按「最小合成间隔」节流：启动后前 2 秒更宽松，让首屏先立起来；
                 // 之后 40ms（25fps）——背景是视频，从半透明遮罩里透出来，25fps 看不出顿。
                 int now = Environment.TickCount;
-                int minGap = Boot.ElapsedMs < 2000 ? 90 : 40;
+                int minGap = Boot.ElapsedMs < 4000 ? 130 : 45;
                 if (_wallSynced && now - _lastSweep < minGap) return;
                 if (WindowState == FormWindowState.Minimized) return;
                 _lastSweep = now;
@@ -806,6 +819,16 @@ namespace Zogos
 
         private int _lastSweep;
         private bool _wallSynced;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>当前窗口是不是前台窗口（不在前台时背景视频的切片合成直接停掉）。</summary>
+        private bool IsForeground()
+        {
+            try { return GetForegroundWindow() == Handle; }
+            catch { return true; }
+        }
 
         /// <summary>需要立刻刷新背景（切页、开抽屉、改尺寸）时清掉节流门闩。</summary>
         private void ForceSweep()
@@ -1814,6 +1837,7 @@ namespace Zogos
             _pgLog.Visible = (p == 3);
             _pgShare.Visible = (p == 4);
             if (_pgFeed != null) _pgFeed.Visible = (p == 5);
+            if (p == 5) EnsureFeedBuilt();
             if (_pgPerf != null) _pgPerf.Visible = (p == 6);
             if (_pgLook != null) _pgLook.Visible = (p == 7);
             if (_tabs.Selected != p) { _tabs.Selected = p; _tabs.Invalidate(); }
@@ -1967,6 +1991,7 @@ namespace Zogos
                 _tour.Finished += delegate(bool skipped)
                 {
                     try { if (_st != null) { _st.TourDone = true; _st.Save(); } } catch { }
+                    try { ForceSweep(); } catch { }
                     try { SwitchPage(0); } catch { }
                     _tour = null;
                 };
@@ -3756,11 +3781,23 @@ namespace Zogos
             return Color.FromArgb(226, 74, 130);
         }
 
-        /// <summary>「资源」页：把整合包资源获取整块嵌进页面，不再只挂在抽屉里。</summary>
+        private bool _feedBuilt;
+
+        /// <summary>「资源」页：把整合包资源获取整块嵌进页面，不再只挂在抽屉里。
+        /// 这里只建一层空面板；里面的门厅（GateForm：背景图、一堆按钮、动画计时器、在线活动请求）
+        /// 等真正切到这一页时再 EnsureFeedBuilt() 现建 —— 启动路径上不再背这个包袱。</summary>
         private void BuildFeed()
         {
             _pgFeed = new TransparentPanel();            _pgFeed.DragWindow = true;
             _pgFeed.BackColor = Color.Transparent;
+            _feedBuilt = false;
+        }
+
+        /// <summary>第一次打开「资源」页时才真正建门厅（GateForm）。</summary>
+        private void EnsureFeedBuilt()
+        {
+            if (_feedBuilt || _pgFeed == null || _pgFeed.IsDisposed) return;
+            _feedBuilt = true;
             try
             {
                 // 门厅：两扇门（一源 / 二源通道），进门后才是资源表格

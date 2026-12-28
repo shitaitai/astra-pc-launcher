@@ -24,6 +24,8 @@ namespace Zogos
         public int Points = 0;
         /// <summary>旧版失败订单的耐久补发标记（空 = 还没补过，补完写 v1）。</summary>
         public string OrderRefund = "";
+        /// <summary>版本更新补发的标记（空 / 旧版本号 = 这个版本的补发还没领过）。</summary>
+        public string GiftTag = "";
 
         public bool IsPermanent { get { return string.Equals(Kind, "perm", StringComparison.OrdinalIgnoreCase); } }
         public bool HasKey { get { return IsPermanent || Uses > 0; } }
@@ -90,6 +92,7 @@ namespace Zogos
                         else if (k == "rewards") { int n; if (int.TryParse(v, out n)) s.RewardsGiven = n; }
                         else if (k == "points") { int n; if (int.TryParse(v, out n)) s.Points = n; }
                         else if (k == "order_refund") s.OrderRefund = v;
+                        else if (k == "gift") s.GiftTag = v;
                         else if (k == "checkins")
                         {
                             string[] ds = v.Split(',');
@@ -125,6 +128,7 @@ namespace Zogos
                 sb.AppendLine("points=" + s.Points);
                 sb.AppendLine("checkins=" + string.Join(",", s.Checkins.ToArray()));
                 if (!string.IsNullOrEmpty(s.OrderRefund)) sb.AppendLine("order_refund=" + s.OrderRefund);
+                if (!string.IsNullOrEmpty(s.GiftTag)) sb.AppendLine("gift=" + s.GiftTag);
                 File.WriteAllText(StatePath(), sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
@@ -284,6 +288,32 @@ namespace Zogos
             if (add > 0)
             {
                 try { Log.Info(L.T("已补发旧版定制订单扣掉的钥匙卡耐久：+") + add + L.T(" 点")); } catch { }
+            }
+            return add;
+        }
+
+        // ── 版本更新补发（每个版本一次） ───────────────────────
+        /// <summary>5.1.5 更新补发的标记。</summary>
+        public const string UpdateGiftTag = "v515";
+        /// <summary>
+        /// 版本更新补发：仿制钥匙卡耐久不足一张新卡（4 点）时补满，每个补发标记只补一次。
+        /// 正式卡不受影响。返回本次补发的点数（0 = 不用补或已经补过）。
+        /// </summary>
+        public static int GrantUpdateGiftOnce()
+        {
+            GateState s = State;
+            if (s.GiftTag == UpdateGiftTag) return 0;
+            int add = 0;
+            if (!s.IsPermanent && s.Uses < InitialUses)
+            {
+                add = InitialUses - s.Uses;
+                s.Uses = InitialUses;
+            }
+            s.GiftTag = UpdateGiftTag;
+            Save();
+            if (add > 0)
+            {
+                try { Log.Info(L.T("更新补发钥匙卡耐久：+") + add + L.T(" 点（当前 ") + s.Uses + L.T(" 点）")); } catch { }
             }
             return add;
         }

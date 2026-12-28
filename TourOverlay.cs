@@ -122,6 +122,7 @@ namespace Zogos
             if (_owner == null || _owner.IsDisposed) return;
             _win = _owner.Bounds;
             try { Bounds = _win; } catch { }
+            _staticStep = -1;
             Render();
         }
 
@@ -171,6 +172,7 @@ namespace Zogos
             _done = true;
             try { _timer.Stop(); } catch { }
             try { if (_bmp != null) { _bmp.Dispose(); _bmp = null; } } catch { }
+            try { if (_staticBmp != null) { _staticBmp.Dispose(); _staticBmp = null; } } catch { }
             try { Close(); } catch { }
             try { if (Finished != null) Finished(skipped); } catch { }
         }
@@ -204,6 +206,13 @@ namespace Zogos
         }
 
         // ── 渲染一帧 ────────────────────────────────────────────
+        private Bitmap _staticBmp;
+        private int _staticStep = -1;
+        private Size _staticSize;
+        private bool _staticHotNext, _staticHotSkip;
+        private Rectangle _shole, _sbubble;
+
+        /// <summary>每帧只做：贴静态缓存 → 画呼吸圈 → 画浮标；静态层只在换步 / 悬停变化 / 改尺寸时重建。</summary>
         private void Render()
         {
             if (_done || IsDisposed) return;
@@ -218,8 +227,46 @@ namespace Zogos
                 if (_bmp != null) { try { _bmp.Dispose(); } catch { } }
                 _bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
             }
+            if (_staticBmp == null || _staticStep != _idx || _staticSize.Width != w || _staticSize.Height != h
+                || _staticHotNext != _hotNext || _staticHotSkip != _hotSkip)
+                BuildStatic(w, h, st);
 
+            using (Graphics g = Graphics.FromImage(_bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.FromArgb(0, 0, 0, 0));
+                g.DrawImage(_staticBmp, 0, 0, w, h);
+
+                if (_shole.Width > 0 && _shole.Height > 0)
+                {
+                    // 呼吸光圈（每帧在动的那一小圈）
+                    float pulse = 0.5f + 0.5f * (float)Math.Sin(_phase);
+                    using (GraphicsPath hp = Draw.Round(_shole, 12))
+                    using (Pen glow = new Pen(Color.FromArgb((int)(70 + 80 * pulse), 255, 222, 140), 7f))
+                        g.DrawPath(glow, hp);
+                    // 浮标箭头：跟着气泡指向目标，上下轻轻弹
+                    float bounce = (float)Math.Sin(_phase * 1.8f) * 5f;
+                    DrawPointer(g, _sbubble, _shole, bounce);
+                }
+            }
+            PushLayered();
+            // 自检用：ZOGOS_TOUR_DUMP=1 时把每一步的分层位图落到临时目录，方便核对遮罩/镂空效果
+            if (Environment.GetEnvironmentVariable("ZOGOS_TOUR_DUMP") == "1" && _dumpStep != _idx && _dumpN < 20)
+            {
+                _dumpStep = _idx; _dumpN++;
+                try { _bmp.Save(Path.Combine(Path.GetTempPath(), "zogos_tour_step" + (_idx + 1) + ".png"), ImageFormat.Png); } catch { }
+            }
+        }
+
+        private void BuildStatic(int w, int h, TourStep st)
+        {
             int total = _steps.Count;
+            if (_staticBmp != null) { try { _staticBmp.Dispose(); } catch { } }
+            _staticBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            _staticStep = _idx;
+            _staticSize = new Size(w, h);
+            _staticHotNext = _hotNext; _staticHotSkip = _hotSkip;
+
             Rectangle hole = Rectangle.Empty;
             if (st.Target != null)
             {
@@ -234,8 +281,9 @@ namespace Zogos
                 }
                 catch { hole = Rectangle.Empty; }
             }
+            _shole = hole;
 
-            using (Graphics g = Graphics.FromImage(_bmp))
+            using (Graphics g = Graphics.FromImage(_staticBmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -262,9 +310,6 @@ namespace Zogos
                     {
                         using (SolidBrush seam = new SolidBrush(Color.FromArgb(1, 255, 255, 255)))
                             g.FillPath(seam, hp);
-                        float pulse = 0.5f + 0.5f * (float)Math.Sin(_phase);
-                        using (Pen glow = new Pen(Color.FromArgb((int)(70 + 80 * pulse), 255, 222, 140), 7f))
-                            g.DrawPath(glow, hp);
                         using (Pen p2 = new Pen(Color.FromArgb(240, 255, 238, 186), 2.2f))
                             g.DrawPath(p2, hp);
                     }
@@ -286,7 +331,7 @@ namespace Zogos
                     }
                 }
 
-                // 3) 气泡尺寸
+                // 3) 气泡
                 int bw = Math.Min(480, Math.Max(340, w - 80));
                 string body = st.Text == null ? "" : st.Text;
                 SizeF bs;
@@ -297,16 +342,9 @@ namespace Zogos
                 }
                 int bh = 14 + 26 + 8 + (int)Math.Ceiling(bs.Height) + 16 + 38 + 14;
                 Rectangle bubble = ComputeBubble(bw, bh, hole, w, h);
+                _sbubble = bubble;
                 _rcBubble = bubble;
 
-                // 4) 浮标箭头（跟着气泡指向目标，上下轻轻弹）
-                if (hole.Width > 0 && hole.Height > 0)
-                {
-                    float bounce = (float)Math.Sin(_phase * 1.8f) * 5f;
-                    DrawPointer(g, bubble, hole, bounce);
-                }
-
-                // 5) 气泡
                 using (GraphicsPath sp = Draw.Round(new Rectangle(bubble.X + 2, bubble.Y + 5, bubble.Width, bubble.Height), 14))
                 using (SolidBrush shb = new SolidBrush(Color.FromArgb(130, 0, 0, 0)))
                     g.FillPath(shb, sp);
@@ -349,7 +387,7 @@ namespace Zogos
                         g.DrawString(body, FBody, bb, new RectangleF(bx, ty, bubble.Width - 36, bs.Height + 8), sf);
                 }
 
-                // 6) 底部按钮：跳过教程（左，幽灵钮） + 进度点 + 下一步（右，金钮）
+                // 4) 底部按钮：跳过教程（左，幽灵钮） + 进度点 + 下一步（右，金钮）
                 int btnY = bubble.Bottom - 14 - 34;
                 Rectangle rSkip = new Rectangle(bx, btnY, 92, 34);
                 Rectangle rNext = new Rectangle(bubble.Right - 18 - 116, btnY, 116, 34);
@@ -401,14 +439,6 @@ namespace Zogos
                         g.FillEllipse(db, dx, dyCenter - 3, 6, 6);
                     dx += 11;
                 }
-            }
-
-            PushLayered();
-            // 自检用：ZOGOS_TOUR_DUMP=1 时把每一步的分层位图落到临时目录，方便核对遮罩/镂空效果
-            if (Environment.GetEnvironmentVariable("ZOGOS_TOUR_DUMP") == "1" && _dumpStep != _idx && _dumpN < 20)
-            {
-                _dumpStep = _idx; _dumpN++;
-                try { _bmp.Save(Path.Combine(Path.GetTempPath(), "zogos_tour_step" + (_idx + 1) + ".png"), ImageFormat.Png); } catch { }
             }
         }
 
@@ -520,6 +550,7 @@ namespace Zogos
             {
                 try { if (_timer != null) { _timer.Stop(); _timer.Dispose(); _timer = null; } } catch { }
                 try { if (_bmp != null) { _bmp.Dispose(); _bmp = null; } } catch { }
+                try { if (_staticBmp != null) { _staticBmp.Dispose(); _staticBmp = null; } } catch { }
             }
             base.Dispose(disposing);
         }

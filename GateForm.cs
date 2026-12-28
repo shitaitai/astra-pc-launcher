@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -181,7 +182,7 @@ namespace Zogos
             _doorA.Sub = L.T("内置数据源 · 直接可用 · 一分钟内更新");
             _doorA.Badge = L.T("一源 · 无需钥匙");
             _doorA.Accent = Color.FromArgb(226, 74, 130);
-            _doorA.Click += delegate(object s, EventArgs e) { OpenDoor(false); };
+            _doorA.Click += delegate(object s, EventArgs e) { CurtainSwitch(delegate { OpenDoor(false); }); };
             Controls.Add(_doorA);
 
             _doorB = new GateDoor();
@@ -190,7 +191,7 @@ namespace Zogos
             _doorB.Badge = SecondGate.State.HasKey ? L.T("二源 · 已持卡") : L.T("二源 · 暂无钥匙卡");
             _doorB.Accent = Color.FromArgb(64, 196, 214);
             if (!SecondGate.State.HasKey) _doorB.Locked = true;
-            _doorB.Click += delegate(object s, EventArgs e) { OpenDoor(true); };
+            _doorB.Click += delegate(object s, EventArgs e) { CurtainSwitch(delegate { OpenDoor(true); }); };
             Controls.Add(_doorB);
 
             // 二源通道内的二级界面：定制铺（旧入口；现在入口挪进冒险者工会大厅，这里隐藏）
@@ -443,6 +444,9 @@ namespace Zogos
             }
         }
 
+        private bool _actLoading;
+
+        /// <summary>拉在线活动：放后台线程，别把 UI 线程卡在 15 秒的网络超时上。</summary>
         private void LoadActivity()
         {
             string url = SecondGate.ActivityUrl(_st);
@@ -451,9 +455,29 @@ namespace Zogos
                 _lbActBody.Text = L.T("（还没接活动接口）\r\n后台发布的活动会显示在这里：新整合包上线、限时活动、签到加码。\r\n接口地址填在设置里，或者随二源通道地址一起下发。");
                 return;
             }
-            string err;
-            List<string> list = SecondGate.FetchActivity(url, out err);
-            if (list.Count == 0)
+            if (_actLoading) return;
+            _actLoading = true;
+            _lbActBody.Text = L.T("正在拉取活动…");
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                string err = null;
+                List<string> list = null;
+                try { list = SecondGate.FetchActivity(url, out err); }
+                catch (Exception ex) { err = ex.Message; }
+                try
+                {
+                    if (!IsDisposed && IsHandleCreated)
+                        BeginInvoke((MethodInvoker)delegate { _actLoading = false; ShowActivity(list, err); });
+                    else _actLoading = false;
+                }
+                catch { _actLoading = false; }
+            });
+        }
+
+        private void ShowActivity(List<string> list, string err)
+        {
+            if (IsDisposed) return;
+            if (list == null || list.Count == 0)
             {
                 _lbActBody.Text = L.T("活动暂时拉不到：") + (err == null ? L.T("无内容") : err);
                 return;
@@ -461,6 +485,68 @@ namespace Zogos
             System.Text.StringBuilder sb = new System.Text.StringBuilder();
             for (int i = 0; i < list.Count && i < 6; i++) sb.AppendLine("· " + list[i]);
             _lbActBody.Text = sb.ToString();
+        }
+
+        // ── 子界面切换的「抬帘」过渡 ────────────────────────────
+        private ViewCurtain _curtain;
+
+        private void EnsureCurtain()
+        {
+            if (_curtain != null && !_curtain.IsDisposed) return;
+            _curtain = new ViewCurtain();
+            _curtain.Dock = DockStyle.Fill;
+            _curtain.Visible = false;
+            Controls.Add(_curtain);
+        }
+
+        /// <summary>旧界面截屏（屏幕抓取，最稳；抓不到退 DrawToBitmap）。</summary>
+        private Bitmap SnapshotSelf()
+        {
+            try
+            {
+                int w = ClientSize.Width, h = ClientSize.Height;
+                if (w <= 0 || h <= 0) return null;
+                Bitmap b = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                using (Graphics g = Graphics.FromImage(b))
+                {
+                    Point sp = PointToScreen(Point.Empty);
+                    g.CopyFromScreen(sp, Point.Empty, new Size(w, h));
+                }
+                return b;
+            }
+            catch
+            {
+                try
+                {
+                    Bitmap b2 = new Bitmap(Math.Max(1, Width), Math.Max(1, Height));
+                    DrawToBitmap(b2, new Rectangle(0, 0, Width, Height));
+                    return b2;
+                }
+                catch { return null; }
+            }
+        }
+
+        /// <summary>切换子界面：先把当前画面截下来做「抬帘淡出」，底下换好新界面再盖上幕布播动画。</summary>
+        private void CurtainSwitch(Action act)
+        {
+            if (act == null) return;
+            try
+            {
+                if (IsDisposed || !IsHandleCreated || !Visible) { act(); return; }
+                EnsureCurtain();
+                if (_curtain.Busy) return;                 // 正在放过渡：忽略连点
+                Bitmap snap = SnapshotSelf();
+                act();
+                if (snap != null && _curtain != null && !_curtain.IsDisposed)
+                {
+                    _curtain.Play(snap, delegate
+                    {
+                        try { _btnBack.BringToFront(); } catch { }
+                    });
+                    _curtain.BringToFront();
+                }
+            }
+            catch { try { act(); } catch { } }
         }
 
         private void OpenDoor(bool second)
@@ -514,8 +600,8 @@ namespace Zogos
                 _guild.TopLevel = false;
                 _guild.FormBorderStyle = FormBorderStyle.None;
                 _guild.Dock = DockStyle.Fill;
-                _guild.MenuRequested += delegate { OpenMenu(); };
-                _guild.ShopRequested += delegate { OpenShop(); };
+                _guild.MenuRequested += delegate { CurtainSwitch(delegate { OpenMenu(); }); };
+                _guild.ShopRequested += delegate { CurtainSwitch(delegate { OpenShop(); }); };
                 Controls.Add(_guild);
                 _guild.Show();
                 _guild.BringToFront();
@@ -595,6 +681,11 @@ namespace Zogos
         /// <summary>返回键：按层级退回（菜单 → 工会大厅；定制窗口 → 工会大厅；工会大厅 → 门厅）。</summary>
         private void BackStep()
         {
+            CurtainSwitch(delegate { BackStepCore(); });
+        }
+
+        private void BackStepCore()
+        {
             if (_menu != null) { CloseMenu(); return; }
             if (_shop != null) { CloseShop(); return; }
             if (_guild != null) { CloseGuild(); return; }
@@ -668,6 +759,97 @@ namespace Zogos
         {
             try { System.Diagnostics.Process.Start(url); }
             catch (Exception ex) { _lbStatus.Text = L.T("打不开链接：") + ex.Message; }
+        }
+    }
+
+
+    /// <summary>切换子界面时的「抬帘」过渡：旧画面快照向上滑走 + 淡出，露出下面的新界面（约 320ms，期间挡住点击）。</summary>
+    public class ViewCurtain : Control
+    {
+        private Bitmap _snap;
+        private float _t;
+        private Timer _tm;
+        private Action _done;
+
+        public ViewCurtain()
+        {
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint
+                | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.FromArgb(8, 6, 5);
+            Visible = false;
+        }
+
+        public bool Busy { get { return Visible; } }
+
+        public void Play(Bitmap snap, Action done)
+        {
+            if (_snap != null) { try { _snap.Dispose(); } catch { } }
+            _snap = snap;
+            _t = 0f;
+            _done = done;
+            Visible = true;
+            if (_tm == null)
+            {
+                _tm = new Timer();
+                _tm.Interval = 15;
+                _tm.Tick += delegate(object s, EventArgs e)
+                {
+                    _t += 15f / 320f;
+                    if (_t >= 1f)
+                    {
+                        _t = 1f;
+                        try { _tm.Stop(); } catch { }
+                        Visible = false;
+                        Action d = _done; _done = null;
+                        if (d != null) { try { d(); } catch { } }
+                    }
+                    Invalidate();
+                };
+            }
+            try { _tm.Start(); } catch { }
+            Invalidate();
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            try
+            {
+                Graphics g = e.Graphics;
+                Rectangle r = ClientRectangle;
+                if (r.Width <= 4 || r.Height <= 4) return;
+                if (_snap == null) return;
+                float e2 = 1f - (1f - _t) * (1f - _t);      // easeOutQuad
+                float e3 = e2 * e2;
+                int off = -(int)(r.Height * 0.16f * e2);    // 整幕往上滑
+                int alpha = (int)(255 * (1f - e3));          // 越滑越淡
+                if (alpha < 0) alpha = 0;
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(Math.Max(0, alpha), 8, 6, 5)))
+                    g.FillRectangle(bg, r);
+                if (alpha > 6)
+                {
+                    using (ImageAttributes ia = new ImageAttributes())
+                    {
+                        ColorMatrix cm = new ColorMatrix();
+                        cm.Matrix33 = Math.Max(0f, Math.Min(1f, alpha / 255f));
+                        ia.SetColorMatrix(cm);
+                        g.InterpolationMode = InterpolationMode.Low;
+                        g.DrawImage(_snap, new Rectangle(0, off, r.Width, r.Height), 0, 0, _snap.Width, _snap.Height, GraphicsUnit.Pixel, ia);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                try { if (_tm != null) { _tm.Stop(); _tm.Dispose(); _tm = null; } } catch { }
+                try { if (_snap != null) { _snap.Dispose(); _snap = null; } } catch { }
+            }
+            base.Dispose(disposing);
         }
     }
 

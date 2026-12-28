@@ -93,6 +93,8 @@ namespace Zogos
             catch { }
             // 旧版（≤5.1.1）定制订单没发出去却扣了耐久：升级后一次性补回
             try { SecondGate.RefundLostOrdersOnce(); } catch { }
+            // 每个版本的更新补发：仿制钥匙卡耐久补满（每个补发标记只补一次）
+            try { SecondGate.GrantUpdateGiftOnce(); } catch { }
 
             Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
             {
