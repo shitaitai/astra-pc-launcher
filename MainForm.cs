@@ -97,7 +97,7 @@ namespace Zogos
         private ZCard _logCard;
         private TextBox _txtLog;
         private Label _lbLogTitle, _lbLogPath;
-        private ZButton[] _logBtn = new ZButton[5];
+        private ZButton[] _logBtn = new ZButton[6];
 
         // ---- 分享页 ----
         private TransparentPanel _pgShare;
@@ -1451,7 +1451,7 @@ namespace Zogos
             _txtLog.Font = Fonts.F(8.5f);
             _logCard.Controls.Add(_txtLog);
 
-            string[] bn = new string[] { L.T("刷新"), L.T("打开游戏日志"), L.T("打开崩溃日志"), L.T("打开配置目录"), L.T("生成诊断报告") };
+            string[] bn = new string[] { L.T("刷新"), L.T("打开游戏日志"), L.T("打开崩溃日志"), L.T("打开配置目录"), L.T("生成诊断报告"), L.T("新手引导") };
             for (int i = 0; i < _logBtn.Length; i++)
             {
                 _logBtn[i] = MkBtn(bn[i], 130, 34);
@@ -1466,6 +1466,7 @@ namespace Zogos
             _logBtn[2].Click += delegate(object s, EventArgs e) { PathHelpOpen(_ctx.GameCrashesDir); };
             _logBtn[3].Click += delegate(object s, EventArgs e) { PathHelpOpen(_ctx.TargetConfigDir); };
             _logBtn[4].Click += delegate(object s, EventArgs e) { MakeReport(true); };
+            _logBtn[5].Click += delegate(object s, EventArgs e) { StartTour(); };
 
             _pgLog.Controls.Add(_logCard);
         }
@@ -1892,6 +1893,18 @@ namespace Zogos
             UpdateLookUi();
             SwitchPage(0);
             StartUpdateWatch();
+            // 新手引导：第一次打开自动跑一遍（看过/跳过就算看过）；ZOGOS_TOUR=1 强制重看
+            try
+            {
+                if (Environment.GetEnvironmentVariable("ZOGOS_TOUR") == "1" || (_st != null && !_st.TourDone))
+                {
+                    System.Windows.Forms.Timer tt = new System.Windows.Forms.Timer();
+                    tt.Interval = 800;
+                    tt.Tick += delegate(object s, EventArgs e) { tt.Stop(); tt.Dispose(); StartTour(); };
+                    tt.Start();
+                }
+            }
+            catch { }
             Boot.Mark("ui-ready");
             if (Boot.Enabled) StartLagProbe();
 
@@ -1917,6 +1930,139 @@ namespace Zogos
                 }
             };
             tm.Start();
+        }
+
+        // =================================================================
+        //  新手引导（导游式浮窗：遮罩 + 镂空高亮 + 浮标 + 下一步 / 跳过）
+        // =================================================================
+        private TourOverlay _tour;
+
+        private Rectangle ScreenRectOf(Control c)
+        {
+            try
+            {
+                if (c == null || c.IsDisposed || !c.IsHandleCreated) return Rectangle.Empty;
+                Point p = c.PointToScreen(Point.Empty);
+                return new Rectangle(p.X, p.Y, c.Width, c.Height);
+            }
+            catch { return Rectangle.Empty; }
+        }
+
+        internal void TourGoPage(int p)
+        {
+            try
+            {
+                if (_tabs != null && _tabs.Selected != p) { _tabs.Selected = p; _tabs.Invalidate(); }
+                ApplyPage(p);
+            }
+            catch { }
+        }
+
+        private void StartTour()
+        {
+            if (_tour != null && !_tour.IsDisposed) return;
+            try
+            {
+                _tour = new TourOverlay(this, BuildTourSteps());
+                _tour.Finished += delegate(bool skipped)
+                {
+                    try { if (_st != null) { _st.TourDone = true; _st.Save(); } } catch { }
+                    try { SwitchPage(0); } catch { }
+                    _tour = null;
+                };
+                _tour.Begin();
+            }
+            catch (Exception ex)
+            {
+                _tour = null;
+                try { Log.Warn(L.T("新手引导启动失败：") + ex.Message); } catch { }
+            }
+        }
+
+        private List<TourStep> BuildTourSteps()
+        {
+            List<TourStep> l = new List<TourStep>();
+
+            l.Add(new TourStep
+            {
+                Title = L.T("左侧导航栏"),
+                Text = L.T("欢迎使用 Astra 启动器！这里是全部页面的切换入口：主页、排序选择、路径设置、日志、分享、资源、运行监测…下面我带你逐页看一眼，点「下一步」跟着走，或者点「跳过教程」直接开始使用。"),
+                OnEnter = delegate { TourGoPage(0); },
+                Target = delegate { return ScreenRectOf(_tabs); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("主页 · 启动与快捷菜单"),
+                Text = L.T("右上角这个大按钮是「开始游戏」。右侧那一排阶梯菜单是快捷功能：导入整合包、创意工坊、模组管理、资源获取、AI 诊断。第一次用先点「导入整合包」，把整合包拖进来就行。"),
+                OnEnter = delegate { TourGoPage(0); },
+                Target = delegate
+                {
+                    if (_hub == null) return Rectangle.Empty;
+                    Rectangle r = _hub.StartButtonRect();
+                    Point p = _hub.PointToScreen(r.Location);
+                    return new Rectangle(p.X, p.Y, r.Width, r.Height);
+                }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("排序选择"),
+                Text = L.T("这里列出所有排序方案（模组顺序名单），选一套点「应用」就能切换。导入新整合包后会自动识别出来。"),
+                OnEnter = delegate { TourGoPage(1); },
+                Target = delegate { return ScreenRectOf(_sortCard); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("路径设置"),
+                Text = L.T("这里指定整合包目录、配置写入目标和排序文件目录，一般自动识别，不用改。换整合包或路径识别不对时，再来这里重新指定。"),
+                OnEnter = delegate { TourGoPage(2); },
+                Target = delegate { return ScreenRectOf(_pgSet); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("日志 · 出问题先看这里"),
+                Text = L.T("每次启动、装包、报错都会记在这里，还能一键生成诊断报告。以后想重看这段新手引导，点底部最右边的「新手引导」按钮就行。"),
+                OnEnter = delegate { TourGoPage(3); },
+                Target = delegate { return ScreenRectOf(_logCard); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("分享"),
+                Text = L.T("把配好的排序导出成文件发给朋友，或者导入别人分享的排序方案。"),
+                OnEnter = delegate { TourGoPage(4); },
+                Target = delegate { return ScreenRectOf(_shareCard); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("资源 · 两扇门"),
+                Text = L.T("资源页是整合包获取处，有两扇门：「创世神界门」是一源（内置直连、不用钥匙）；「二源通道」进的是冒险者工会（要钥匙卡），里面有整合包菜单和定制窗口。注意：二源发的极简包不含游戏本体——要先下好本体，或先导入一个对应版本的整合包；在定制窗口提交委托后，要等 A1酱 完成委托并把整合包上架到菜单，再回菜单领取。"),
+                OnEnter = delegate { TourGoPage(5); },
+                Target = delegate { return ScreenRectOf(_pgFeed); }
+            });
+            l.Add(new TourStep
+            {
+                Title = L.T("运行监测"),
+                Text = L.T("游戏启动后这里会实时显示 CPU / 内存 / 显存占用；游戏崩溃了也能在这里回看现场、导出诊断。"),
+                OnEnter = delegate { TourGoPage(6); },
+                Target = delegate { return ScreenRectOf(_pgPerf); }
+            });
+            if (Edition.Sponsor && _pgLook != null)
+            {
+                l.Add(new TourStep
+                {
+                    Title = L.T("外观"),
+                    Text = L.T("赞助版专属：这里可以换主题色调、背景图和视频壁纸，还能调界面遮罩的透明度。"),
+                    OnEnter = delegate { TourGoPage(7); },
+                    Target = delegate { return ScreenRectOf(_pgLook); }
+                });
+            }
+            l.Add(new TourStep
+            {
+                Title = L.T("教程结束"),
+                Text = L.T("以上就是启动器的主要界面。点「完成 ✓」就可以开始用了；以后想再看一遍，到「日志」页点「新手引导」随时都能重看。"),
+                OnEnter = delegate { TourGoPage(0); },
+                Target = null
+            });
+            return l;
         }
 
         private void LoadSettingsToUi()

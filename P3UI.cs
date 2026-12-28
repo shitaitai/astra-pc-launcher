@@ -1687,6 +1687,9 @@ namespace Zogos
             }
         }
 
+        /// <summary>「开始游戏」主按钮的矩形（控件内坐标），新手引导高亮用。</summary>
+        public Rectangle StartButtonRect() { Layout7(); return _rc[0]; }
+
         private int Hit(Point p)
         {
             if (_nameRect.Width > 0 && _nameRect.Contains(p)) return -2;   // 包名白板 = 配色开关

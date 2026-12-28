@@ -134,6 +134,8 @@ namespace Zogos
         private Image _cardArt;
         private ZButton _btnActivate, _btnBuy, _btnCheckIn, _btnActRefresh, _btnBack, _btnShop;
         private PackFeedForm _feed;
+        private GuildForm _guild;
+        private GuildMenuForm _menu;
 
         /// <summary>资源页下完极简包，把压缩包路径抛给主窗。</summary>
         public event Action<string> MiniPackZipRequested;
@@ -169,7 +171,7 @@ namespace Zogos
             Controls.Add(_lbTitle);
 
             _lbHint = new Label();
-            _lbHint.Text = L.T("选一扇门进入。两扇门后面是同一份资源表，区别在数据来源。");
+            _lbHint.Text = L.T("选一扇门进入：创世神界门直达内置资源表；二源通道进入冒险者工会（整合包菜单 · 定制窗口）。");
             _lbHint.Font = Fonts.F(9f);
             _lbHint.ForeColor = Pal.TextSub;
             Controls.Add(_lbHint);
@@ -184,16 +186,17 @@ namespace Zogos
 
             _doorB = new GateDoor();
             _doorB.Title = L.T("二源通道");
-            _doorB.Sub = L.T("社区自建仓库 · 需要钥匙卡 · 下载扣耐久");
+            _doorB.Sub = L.T("冒险者工会 · 需要钥匙卡 · 极简包需自备本体");
             _doorB.Badge = SecondGate.State.HasKey ? L.T("二源 · 已持卡") : L.T("二源 · 暂无钥匙卡");
             _doorB.Accent = Color.FromArgb(64, 196, 214);
             if (!SecondGate.State.HasKey) _doorB.Locked = true;
             _doorB.Click += delegate(object s, EventArgs e) { OpenDoor(true); };
             Controls.Add(_doorB);
 
-            // 二源通道内的二级界面：整合包定制铺
+            // 二源通道内的二级界面：定制铺（旧入口；现在入口挪进冒险者工会大厅，这里隐藏）
             _btnShop = MkBtn(L.T("进入定制铺 ›"), 150, 30, Color.FromArgb(120, 84, 40));
             _btnShop.Click += delegate(object s, EventArgs e) { OpenShop(); };
+            _btnShop.Visible = false;
             Controls.Add(_btnShop);
             _btnShop.BringToFront();
 
@@ -270,9 +273,9 @@ namespace Zogos
             _lbStatus.AutoEllipsis = true;
             Controls.Add(_lbStatus);
 
-            _btnBack = MkBtn(L.T("‹ 返回门厅"), 104, 28, Color.FromArgb(52, 58, 80));
+            _btnBack = MkBtn(L.T("‹ 返回"), 104, 28, Color.FromArgb(52, 58, 80));
             _btnBack.Visible = false;
-            _btnBack.Click += delegate(object s, EventArgs e) { CloseFeed(); };
+            _btnBack.Click += delegate(object s, EventArgs e) { BackStep(); };
             Controls.Add(_btnBack);
 
             Resize += delegate(object s, EventArgs e) { LayoutAll(); };
@@ -281,8 +284,9 @@ namespace Zogos
                 LayoutAll();
                 RefreshCard();
                 LoadActivity();
-                // 调试用：直接落到定制铺（ZOGOS_SHOP=1）或二源通道（ZOGOS_SECOND=1）
+                // 调试用：直接落到定制铺（ZOGOS_SHOP=1）/ 冒险者工会（ZOGOS_SECOND=1）/ 菜单（ZOGOS_GUILD=menu）
                 if (Environment.GetEnvironmentVariable("ZOGOS_SHOP") == "1") OpenShop();
+                else if (Environment.GetEnvironmentVariable("ZOGOS_GUILD") == "menu") { OpenDoor(true); OpenMenu(); }
                 else if (Environment.GetEnvironmentVariable("ZOGOS_SECOND") == "1") OpenDoor(true);
             };
 
@@ -357,12 +361,13 @@ namespace Zogos
             _lbStatus.Bounds = new Rectangle(26, h - 34, w - 52, 22);
             _btnBack.Bounds = new Rectangle(w - 130, h - 40, 104, 28);
 
-            _lbTitle.Visible = !Embedded || _feed == null;
+            bool lobby = _feed == null && _shop == null && _guild == null && _menu == null;
+            _lbTitle.Visible = !Embedded || lobby;
             _lbHint.Visible = _lbTitle.Visible;
-            _doorA.Visible = _feed == null && _shop == null;
-            _doorB.Visible = _feed == null && _shop == null;
-            _btnShop.Visible = _feed == null && _shop == null;
-            _btnBack.Visible = _feed != null || _shop != null;
+            _doorA.Visible = lobby;
+            _doorB.Visible = lobby;
+            _btnShop.Visible = false;
+            _btnBack.Visible = !lobby;
         }
 
         private void RefreshCard()
@@ -384,7 +389,7 @@ namespace Zogos
         {
             base.OnPaint(e);
             // 签到表：7 个格子画在下半区，避免额外控件
-            if (_lbCheckTitle == null || _feed != null) return;
+            if (_lbCheckTitle == null || _feed != null || _guild != null || _menu != null) return;
             int rx = _lbCheckTitle.Left;
             int y = _lbCheckTitle.Top + 50;
             bool[] days = SecondGate.Last7();
@@ -467,12 +472,14 @@ namespace Zogos
                     _lbStatus.Text = L.T("还没有钥匙卡。签到满 7 天可领仿制卡，或用正式卡激活。");
                     return;
                 }
+                OpenGuild();
+                return;
             }
             try
             {
                 _feed = new PackFeedForm(_st, _ctx);
                 _feed.Embedded = true;
-                _feed.SecondMode = second;
+                _feed.SecondMode = false;
                 _feed.TopLevel = false;
                 _feed.FormBorderStyle = FormBorderStyle.None;
                 _feed.Dock = DockStyle.Fill;
@@ -482,11 +489,13 @@ namespace Zogos
                     string zip = _feed == null ? "" : _feed.ReadyZipPath;
                     if (string.IsNullOrEmpty(zip)) return;
                     try { CloseFeed(); } catch { }
-                    if (MiniPackZipRequested != null) MiniPackZipRequested(zip);                };
+                    if (MiniPackZipRequested != null) MiniPackZipRequested(zip);
+                };
                 Controls.Add(_feed);
                 _feed.Show();
                 _feed.BringToFront();
                 _btnBack.BringToFront();
+                _btnBack.Text = L.T("‹ 返回门厅");
                 LayoutAll();
             }
             catch (Exception ex)
@@ -496,12 +505,114 @@ namespace Zogos
             }
         }
 
+        /// <summary>二源通道 → 冒险者工会大厅。</summary>
+        private void OpenGuild()
+        {
+            try
+            {
+                _guild = new GuildForm(_st, _ctx);
+                _guild.TopLevel = false;
+                _guild.FormBorderStyle = FormBorderStyle.None;
+                _guild.Dock = DockStyle.Fill;
+                _guild.MenuRequested += delegate { OpenMenu(); };
+                _guild.ShopRequested += delegate { OpenShop(); };
+                Controls.Add(_guild);
+                _guild.Show();
+                _guild.BringToFront();
+                _btnBack.BringToFront();
+                _btnBack.Text = L.T("‹ 返回门厅");
+                LayoutAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(L.T("打开冒险者工会失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开冒险者工会：") + ex.Message, L.T("二源通道"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>冒险者工会 → 整合包菜单（RPG 菜单风格的列表）。</summary>
+        private void OpenMenu()
+        {
+            if (_guild == null) return;
+            try
+            {
+                _menu = new GuildMenuForm(_st, _ctx);
+                _menu.TopLevel = false;
+                _menu.FormBorderStyle = FormBorderStyle.None;
+                _menu.Dock = DockStyle.Fill;
+                _menu.ZipReady += delegate(object s2, EventArgs e2)
+                {
+                    string zip = _menu == null ? "" : _menu.ReadyZipPath;
+                    if (string.IsNullOrEmpty(zip)) return;
+                    try { CloseFeed(); } catch { }
+                    if (MiniPackZipRequested != null) MiniPackZipRequested(zip);
+                };
+                _menu.CountChanged += delegate(int n2) { if (_guild != null && !_guild.IsDisposed) _guild.SetCount(n2); };
+                Controls.Add(_menu);
+                _menu.Show();
+                _menu.BringToFront();
+                _btnBack.BringToFront();
+                _btnBack.Text = L.T("‹ 返回工会");
+                LayoutAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(L.T("打开整合包菜单失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开整合包菜单：") + ex.Message, L.T("二源通道"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CloseMenu()
+        {
+            if (_menu != null)
+            {
+                try { _menu.Dispose(); } catch { }
+                _menu = null;
+            }
+            LayoutAll();
+            if (_guild != null && !_guild.IsDisposed)
+            {
+                _guild.Visible = true;
+                _guild.BringToFront();
+            }
+            _btnBack.Text = L.T("‹ 返回门厅");
+            _btnBack.BringToFront();
+        }
+
+        private void CloseGuild()
+        {
+            if (_menu != null) { try { _menu.Dispose(); } catch { } _menu = null; }
+            if (_guild != null)
+            {
+                try { _guild.Dispose(); } catch { }
+                _guild = null;
+            }
+            LayoutAll();
+            RefreshCard();
+            Invalidate();
+        }
+
+        /// <summary>返回键：按层级退回（菜单 → 工会大厅；定制窗口 → 工会大厅；工会大厅 → 门厅）。</summary>
+        private void BackStep()
+        {
+            if (_menu != null) { CloseMenu(); return; }
+            if (_shop != null) { CloseShop(); return; }
+            if (_guild != null) { CloseGuild(); return; }
+            CloseFeed();
+        }
+
         private void CloseFeed()
         {
+            if (_menu != null) { try { _menu.Dispose(); } catch { } _menu = null; }
             if (_shop != null)
             {
                 try { _shop.Dispose(); } catch { }
                 _shop = null;
+            }
+            if (_guild != null)
+            {
+                try { _guild.Dispose(); } catch { }
+                _guild = null;
             }
             if (_feed != null)
             {
@@ -511,6 +622,23 @@ namespace Zogos
             LayoutAll();
             RefreshCard();
             Invalidate();
+        }
+
+        private void CloseShop()
+        {
+            if (_shop != null)
+            {
+                try { _shop.Dispose(); } catch { }
+                _shop = null;
+            }
+            LayoutAll();
+            if (_guild != null && !_guild.IsDisposed)
+            {
+                _guild.Visible = true;
+                _guild.BringToFront();
+                _btnBack.Text = L.T("‹ 返回门厅");
+            }
+            _btnBack.BringToFront();
         }
 
         private void OpenShop()
@@ -526,6 +654,7 @@ namespace Zogos
                 _shop.Show();
                 _shop.BringToFront();
                 _btnBack.BringToFront();
+                _btnBack.Text = _guild != null ? L.T("‹ 返回工会") : L.T("‹ 返回门厅");
                 LayoutAll();
             }
             catch (Exception ex)

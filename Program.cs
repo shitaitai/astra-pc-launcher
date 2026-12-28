@@ -46,7 +46,7 @@ namespace Zogos
             string wsearch = null;
             string wdownload = null;
             string fprobe = null, fbuild = null, fdest = null, fout = null, fscore = null, ushot = null, ucheck = null, uurl = null, ulocal = null;
-            string perfdemo = null, alertshot = null, bootTiming = null, bootLog = null, feedShot = null;
+            string perfdemo = null, alertshot = null, bootTiming = null, bootLog = null, feedShot = null, guildShot = null;
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
@@ -74,6 +74,7 @@ namespace Zogos
                 else if (a == "--boot-timing" && i + 1 < args.Length) bootTiming = args[++i];
                 else if (a == "--boot-log" && i + 1 < args.Length) bootLog = args[++i];
                 else if (a == "--feed-shot" && i + 1 < args.Length) feedShot = args[++i];
+                else if (a == "--guild-shot" && i + 1 < args.Length) guildShot = args[++i];
             }
             if (appData == null) appData = AppDataDir();
 
@@ -400,6 +401,13 @@ namespace Zogos
             if (!string.IsNullOrEmpty(feedShot))
             {
                 FeedShot(feedShot, st, ctx);
+                return;
+            }
+
+            // 自测用：--guild-shot <dir> 截冒险者工会大厅 / 整合包菜单 / 新手引导几屏，供视觉验收
+            if (!string.IsNullOrEmpty(guildShot))
+            {
+                GuildTourShots(guildShot, ctx, st);
                 return;
             }
 
@@ -790,6 +798,67 @@ namespace Zogos
         }
 
         /// <summary>把「二源通道」的列表 + 第一个包的详情页截出来，用于核对极简包下载入口。</summary>
+        private static void ShotRect(Rectangle rb, string png)
+        {
+            try
+            {
+                using (Bitmap bmp = new Bitmap(Math.Max(1, rb.Width), Math.Max(1, rb.Height)))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                        g.CopyFromScreen(rb.Location, Point.Empty, new Size(rb.Width, rb.Height));
+                    bmp.Save(png, ImageFormat.Png);
+                }
+            }
+            catch (Exception ex) { Console.WriteLine("shot 失败 " + png + ": " + ex.Message); }
+        }
+
+        /// <summary>自测：截冒险者工会大厅 / 整合包菜单 / 新手引导，供视觉验收。</summary>
+        private static void GuildTourShots(string dir, PackContext ctx, Settings st)
+        {
+            try { if (!Directory.Exists(dir)) Directory.CreateDirectory(dir); } catch { }
+            Tr(dir, "guild-shot: begin");
+            try
+            {
+                // 1) 冒险者工会大厅
+                GuildForm gf = new GuildForm(st, ctx);
+                gf.StartPosition = FormStartPosition.Manual;
+                gf.Location = new Point(0, 0);
+                gf.TopMost = true;
+                gf.Show();
+                gf.Activate();
+                for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(60); }
+                ShotRect(gf.Bounds, Path.Combine(dir, "guild.png"));
+                Console.WriteLine("guild shot ok");
+                try { gf.Close(); gf.Dispose(); } catch { }
+
+                // 2) 整合包菜单（等它把二源表拉回来）
+                GuildMenuForm mf = new GuildMenuForm(st, ctx);
+                mf.StartPosition = FormStartPosition.Manual;
+                mf.Location = new Point(0, 0);
+                mf.TopMost = true;
+                mf.Show();
+                mf.Activate();
+                try
+                {
+                    FieldInfo fi = typeof(GuildMenuForm).GetField("_items", BindingFlags.NonPublic | BindingFlags.Instance);
+                    for (int i = 0; i < 260; i++)
+                    {
+                        Application.DoEvents();
+                        Thread.Sleep(100);
+                        object items = fi == null ? null : fi.GetValue(mf);
+                        if (items != null && ((System.Collections.IList)items).Count > 0) break;
+                    }
+                }
+                catch { }
+                for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(60); }
+                ShotRect(mf.Bounds, Path.Combine(dir, "guildmenu.png"));
+                Console.WriteLine("guildmenu shot ok");
+                try { mf.Close(); mf.Dispose(); } catch { }
+                Tr(dir, "guild-shot: done");
+            }
+            catch (Exception ex) { Tr(dir, "guild-shot EX " + ex.GetType().Name + " " + ex.Message + "\r\n" + ex.StackTrace); Console.WriteLine("guild-shot 失败: " + ex.GetType().Name + " " + ex.Message); }
+        }
+
         private static void FeedShot(string png, Settings st, PackContext ctx)
         {
             try

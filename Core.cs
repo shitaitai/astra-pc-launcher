@@ -754,6 +754,8 @@ namespace Zogos
         public bool ClearConfig = true;
         public bool ReplaceEveryTime = false;
         public bool GuideSeen = false;
+        /// <summary>新手引导（导游浮窗）是否已经走完或跳过；true 后启动不再自动弹。</summary>
+        public bool TourDone = false;
         public bool SyncMigrated = false;
         public bool SyncGameConfig = false;
         public bool StartSteam = true;
@@ -826,6 +828,7 @@ namespace Zogos
                         case "ClearConfig": s.ClearConfig = v == "1"; break;
                         case "ReplaceEveryTime": s.ReplaceEveryTime = v == "1"; break;
                         case "GuideSeen": s.GuideSeen = v == "1"; break;
+                        case "TourDone": s.TourDone = v == "1"; break;
                         case "ApiBase": s.ApiBase = v; break;
                         case "ApiKey": s.ApiKey = v; break;
                         case "ApiModel": s.ApiModel = v; break;
@@ -901,6 +904,7 @@ namespace Zogos
                 sb.AppendLine("ClearConfig=" + (ClearConfig ? "1" : "0"));
                 sb.AppendLine("ReplaceEveryTime=" + (ReplaceEveryTime ? "1" : "0"));
                 sb.AppendLine("GuideSeen=" + (GuideSeen ? "1" : "0"));
+                sb.AppendLine("TourDone=" + (TourDone ? "1" : "0"));
                 sb.AppendLine("ApiBase=" + ApiBase);
                 sb.AppendLine("ApiKey=" + ApiKey);
                 sb.AppendLine("ApiModel=" + ApiModel);
