@@ -793,7 +793,7 @@ namespace Zogos
                 // 所以按「最小合成间隔」节流：启动后前 2 秒更宽松，让首屏先立起来；
                 // 之后 40ms（25fps）——背景是视频，从半透明遮罩里透出来，25fps 看不出顿。
                 int now = Environment.TickCount;
-                int minGap = Boot.ElapsedMs < 4000 ? 130 : 45;
+                int minGap = Boot.ElapsedMs < 2500 ? 60 : 30;
                 if (_wallSynced && now - _lastSweep < minGap) return;
                 if (WindowState == FormWindowState.Minimized) return;
                 _lastSweep = now;

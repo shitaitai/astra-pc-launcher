@@ -21,7 +21,8 @@ namespace Zogos
     public sealed class FastClock : IDisposable
     {
         private readonly Control _host;
-        private readonly int _ms;
+        private int _ms;
+        public int IntervalMs { get { return _ms; } set { _ms = Math.Max(4, value); } }
         private Thread _th;
         private volatile bool _stop = true;
         public event EventHandler Tick;
@@ -674,6 +675,7 @@ namespace Zogos
         private static Guid G_MT_MAJOR_TYPE = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
         private static Guid G_MT_SUBTYPE = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
         private static Guid G_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
+        private static Guid G_MT_FRAME_RATE = new Guid("c459a2e8-3d2c-4e44-b132-fee5156c7bb0");
         private static Guid G_MEDIA_VIDEO = new Guid("73646976-0000-0010-8000-00aa00389b71");
         private static Guid G_FMT_RGB32 = new Guid("00000016-0000-0010-8000-00aa00389b71");
         private static Guid G_SR_ENABLE_VP = new Guid("fb394f3d-ccf1-42ee-bbb3-f18367127c4d");
@@ -693,6 +695,7 @@ namespace Zogos
         private readonly object _qlock = new object();
         private Bitmap _cur;
         private volatile int _fw, _fh;
+        private double _nativeFps = 24;
         private volatile bool _mfBroken;
 
         public bool Ready;
@@ -736,14 +739,8 @@ namespace Zogos
             }
         }
 
-        /// <summary>让解码尺寸跟窗口客户区一致，切片合成就能走 1:1 贴图（不再每帧插值缩放）。</summary>
-        public void SetFrameSize(int w, int h)
-        {
-            if (w < 320 || h < 240) return;
-            if (w == _fw && h == _fh) return;
-            _fw = w; _fh = h;
-            try { if (_ff != null && !_ff.HasExited) _ff.Kill(); } catch { }   // 外部解码器会在下一轮用新尺寸重启
-        }
+        /// <summary>历史接口（已废弃）：解码固定按视频原始分辨率、原始帧率走，窗口尺寸只在最终绘制时缩放。</summary>
+        public void SetFrameSize(int w, int h) { }
 
         public void Start()
         {
@@ -802,8 +799,8 @@ namespace Zogos
             if (_mfBroken) return PumpFfmpeg();
             string mp4 = _mp4;
             if (string.IsNullOrEmpty(mp4) || !File.Exists(mp4)) { Failed = true; return 0; }
-            int w = _fw, h = _fh;
-            int need = w * h * 4;
+            int w = 0, h = 0;   // 0 = 待查，查到后用视频原始分辨率
+            int need = 0;
             MfAttr attrs = null;
             MfSourceReader reader = null;
             MfMediaType mt = null;
@@ -816,6 +813,40 @@ namespace Zogos
                 if (MFCreateSourceReaderFromURL(mp4, attrs, out reader) != 0 || reader == null) { _mfBroken = true; return 0; }
                 reader.SetStreamSelection(SR_ALL_STREAMS, false);
                 reader.SetStreamSelection(SR_FIRST_VIDEO, true);
+
+                // 读视频原始宽高与帧率：按原分辨率解码（不做缩放）、按原帧率出帧
+                MfMediaType nat = null;
+                try
+                {
+                    if (reader.GetNativeMediaType(SR_FIRST_VIDEO, 0, out nat) == 0 && nat != null)
+                    {
+                        ulong nfs;
+                        if (nat.GetUINT64(ref G_MT_FRAME_SIZE, out nfs) == 0)
+                        {
+                            int cw = (int)(nfs >> 32), ch = (int)(nfs & 0xFFFFFFFF);
+                            if (cw >= 64 && ch >= 64) { w = cw; h = ch; }
+                        }
+                        ulong nfr;
+                        if (nat.GetUINT64(ref G_MT_FRAME_RATE, out nfr) == 0)
+                        {
+                            int num = (int)(nfr >> 32), den = (int)(nfr & 0xFFFFFFFF);
+                            if (num > 0 && den > 0)
+                            {
+                                int ms = (int)Math.Round(1000.0 * den / num);
+                                if (ms >= 4 && ms <= 100)
+                                {
+                                    _nativeFps = num / (double)den;
+                                    if (_timer != null) _timer.IntervalMs = ms;
+                                }
+                            }
+                        }
+                    }
+                }
+                catch { }
+                finally { try { if (nat != null) Marshal.ReleaseComObject(nat); } catch { } }
+                if (w <= 0 || h <= 0) { w = 1280; h = 768; }
+                need = w * h * 4;
+
                 if (MFCreateMediaType(out mt) != 0 || mt == null) { _mfBroken = true; return 0; }
                 mt.SetGUID(ref G_MT_MAJOR_TYPE, ref G_MEDIA_VIDEO);
                 mt.SetGUID(ref G_MT_SUBTYPE, ref G_FMT_RGB32);
@@ -824,7 +855,7 @@ namespace Zogos
                 if (reader.SetCurrentMediaType(SR_FIRST_VIDEO, IntPtr.Zero, mt) != 0) { _mfBroken = true; return 0; }
 
                 byte[] buf = new byte[need];
-                while (!_stop && mp4 == _mp4 && w == _fw && h == _fh)
+                while (!_stop && mp4 == _mp4)
                 {
                     uint ai, flags; long ts; MfSample sample;
                     int hr = reader.ReadSample(SR_FIRST_VIDEO, 0, out ai, out flags, out ts, out sample);
@@ -1022,7 +1053,10 @@ namespace Zogos
             int dy = dest.Y + (dest.Height - dh) / 2;
             if (alpha >= 255)
             {
+                InterpolationMode imOld = g.InterpolationMode;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(bmp, new Rectangle(dx, dy, dw, dh));
+                g.InterpolationMode = imOld;
                 return;
             }
             using (ImageAttributes ia = new ImageAttributes())
