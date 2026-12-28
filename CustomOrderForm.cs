@@ -709,7 +709,7 @@ namespace Zogos
         }
 
         // ── 刷卡动画 ────────────────────────────────────────
-        private string _pendingMail, _pendingBody;
+        private string _pendingMail, _pendingBody, _pendingSubject;
         private bool _swipeDemo;
 
         private void StartSwipe(int uses)
@@ -734,6 +734,35 @@ namespace Zogos
             _lbStatus.Text = L.T("委托单已盖章送出。");
             if (_swipeDemo) { _swipeDemo = false; return; }
 
+            // ── 直发：编译时带上了发信凭据就走 SMTP（成功才扣耐久） ──
+            if (OrderMail.Configured)
+            {
+                string sendErr = null;
+                Cursor prevCursor = null;
+                try { prevCursor = Cursor; Cursor = Cursors.WaitCursor; } catch { }
+                bool ok = OrderMail.Send(_pendingSubject, _pendingBody, out sendErr);
+                try { Cursor = prevCursor; } catch { }
+                if (ok)
+                {
+                    string ce;
+                    SecondGate.TryConsumeN(CostUses, out ce);
+                    RefreshUses();
+                    try { Log.Info(L.T("定制订单已直发到 A1 邮箱，消耗 ") + CostUses + L.T(" 点耐久")); } catch { }
+                    MessageBox.Show(this, L.T("A1酱已经收到您的委托单了！\r\n\r\n")
+                        + L.T("当然，能不能做好就是另外一回事了，期待吧！\r\n")
+                        + L.T("或许……应该能办到吧（A1酱有空就会开工，耐心等啦～）\r\n\r\n")
+                        + L.T("订单已经直接发到 A1 的邮箱（") + OwnerMail + L.T("），不用你再动手。"),
+                        L.T("整合包定制服务"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                try { Log.Warn(L.T("定制订单直发失败（未扣耐久）：") + sendErr); } catch { }
+                MessageBox.Show(this, L.T("订单没发出去：") + sendErr
+                    + L.T("\r\n\r\n这次没有扣钥匙卡耐久。\r\n下面这份内容可以手动复制发到 ") + OwnerMail + L.T("：\r\n\r\n") + _pendingBody,
+                    L.T("整合包定制服务"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            // ── 没带发信凭据的构建：走系统邮件客户端（mailto）兜底 ──
             string fail = null;
             try { ShellOpen.Url(_pendingMail); }
             catch (Exception ex) { fail = ex.Message; }
@@ -741,10 +770,13 @@ namespace Zogos
             if (fail != null)
             {
                 MessageBox.Show(this, L.T("打不开邮箱客户端：") + fail
-                    + L.T("\r\n\r\n下面这份内容你可以手动复制发到 ") + OwnerMail + L.T("：\r\n\r\n") + _pendingBody,
+                    + L.T("\r\n\r\n这次没有扣钥匙卡耐久。\r\n下面这份内容你可以手动复制发到 ") + OwnerMail + L.T("：\r\n\r\n") + _pendingBody,
                     L.T("整合包定制服务"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            string ce2;
+            SecondGate.TryConsumeN(CostUses, out ce2);
+            RefreshUses();
             MessageBox.Show(this, L.T("A1酱已经承接您的委托了！\r\n\r\n")
                 + L.T("当然，能不能做好就是另外一回事了，期待吧！\r\n")
                 + L.T("或许……应该能办到吧（A1酱有空就会开工，耐心等啦～）\r\n\r\n")
@@ -934,14 +966,15 @@ namespace Zogos
                 return;
             }
 
-            SecondGate.TryConsumeN(CostUses, out err);
-            Log.Info(L.T("定制需求已发出，消耗 ") + CostUses + L.T(" 点耐久"));
+            // 耐久在发出去的瞬间才扣（见 SwipeTick）——发送失败不扣
             RefreshUses();
             _lbStatus.Text = L.T("刷卡中…");
 
+            string subject = L.T("整合包定制需求 · ") + theme;
             _pendingMail = "mailto:" + OwnerMail
-                + "?subject=" + Uri.EscapeDataString(L.T("整合包定制需求 · ") + theme)
+                + "?subject=" + Uri.EscapeDataString(subject)
                 + "&body=" + Uri.EscapeDataString(body);
+            _pendingSubject = subject;
             _pendingBody = body;
             StartSwipe(CostUses);
         }
