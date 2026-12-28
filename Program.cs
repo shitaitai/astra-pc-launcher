@@ -90,6 +90,8 @@ namespace Zogos
                 if (!string.IsNullOrEmpty(ctx.Root)) { st.Root = ctx.Root; st.Save(); }
             }
             catch { }
+            // 旧版（≤5.1.1）定制订单没发出去却扣了耐久：升级后一次性补回
+            try { SecondGate.RefundLostOrdersOnce(); } catch { }
 
             Application.ThreadException += delegate(object s, ThreadExceptionEventArgs e)
             {

@@ -22,6 +22,8 @@ namespace Zogos
         public List<string> Checkins = new List<string>();
         public int RewardsGiven = 0;
         public int Points = 0;
+        /// <summary>旧版失败订单的耐久补发标记（空 = 还没补过，补完写 v1）。</summary>
+        public string OrderRefund = "";
 
         public bool IsPermanent { get { return string.Equals(Kind, "perm", StringComparison.OrdinalIgnoreCase); } }
         public bool HasKey { get { return IsPermanent || Uses > 0; } }
@@ -87,6 +89,7 @@ namespace Zogos
                         else if (k == "uses") { int n; if (int.TryParse(v, out n)) s.Uses = n; }
                         else if (k == "rewards") { int n; if (int.TryParse(v, out n)) s.RewardsGiven = n; }
                         else if (k == "points") { int n; if (int.TryParse(v, out n)) s.Points = n; }
+                        else if (k == "order_refund") s.OrderRefund = v;
                         else if (k == "checkins")
                         {
                             string[] ds = v.Split(',');
@@ -121,6 +124,7 @@ namespace Zogos
                 sb.AppendLine("rewards=" + s.RewardsGiven);
                 sb.AppendLine("points=" + s.Points);
                 sb.AppendLine("checkins=" + string.Join(",", s.Checkins.ToArray()));
+                if (!string.IsNullOrEmpty(s.OrderRefund)) sb.AppendLine("order_refund=" + s.OrderRefund);
                 File.WriteAllText(StatePath(), sb.ToString(), new UTF8Encoding(false));
             }
             catch { }
@@ -242,6 +246,46 @@ namespace Zogos
             int total = s.Checkins.Count;
             int next = (total / DaysPerReward + 1) * DaysPerReward;
             return next - total;
+        }
+
+        // ── 旧版失败订单的耐久补发（一次性） ───────────────────
+        /// <summary>
+        /// 5.1.1 及更早版本：定制委托单只走 mailto，订单从没发出去，但每单都扣了 4 点耐久。
+        /// 5.1.2 起第一次启动时，按启动器日志里「定制需求已发出」的条数 × 4 把耐久补回仿制卡，只补一次。
+        /// 返回本次补发的点数（0 = 没补）。
+        /// </summary>
+        public static int RefundLostOrdersOnce()
+        {
+            GateState s = State;
+            if (!string.IsNullOrEmpty(s.OrderRefund)) return 0;
+            int n = 0;
+            try
+            {
+                string lf = Log.FilePath;
+                if (!string.IsNullOrEmpty(lf) && File.Exists(lf))
+                {
+                    string txt = File.ReadAllText(lf, Encoding.UTF8);
+                    int idx = 0;
+                    const string key = "定制需求已发出";
+                    while (idx < txt.Length)
+                    {
+                        int p = txt.IndexOf(key, idx, StringComparison.Ordinal);
+                        if (p < 0) break;
+                        n++;
+                        idx = p + key.Length;
+                    }
+                }
+            }
+            catch { }
+            int add = n * 4;
+            if (add > 0 && !s.IsPermanent) s.Uses += add;
+            s.OrderRefund = "v1";
+            Save();
+            if (add > 0)
+            {
+                try { Log.Info(L.T("已补发旧版定制订单扣掉的钥匙卡耐久：+") + add + L.T(" 点")); } catch { }
+            }
+            return add;
         }
 
         // ── 正式卡激活 ─────────────────────────────────────────

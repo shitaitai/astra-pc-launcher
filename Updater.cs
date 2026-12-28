@@ -101,14 +101,44 @@ namespace Zogos
             try { ServicePointManager.Expect100Continue = false; } catch { }
         }
 
-        /// <summary>同步检查；后台线程调用，内部自己吞异常只写 Error。</summary>
+        /// <summary>同步检查；后台线程调用，内部自己吞异常只写 Error。
+        /// 清单地址是 raw.githubusercontent 时，主地址失败会自动再试国内镜像（ghproxy / jsdelivr）。</summary>
         public static UpdateInfo Check(string url, int timeoutMs)
+        {
+            if (string.IsNullOrEmpty(url)) url = DefaultUrl;
+            UpdateInfo first = CheckOne(url, timeoutMs);
+            if (first.Ok) return first;
+            string[] mirrors = Mirrors(url);
+            for (int i = 0; i < mirrors.Length; i++)
+            {
+                UpdateInfo t = CheckOne(mirrors[i], timeoutMs);
+                if (t.Ok) return t;
+            }
+            return first;
+        }
+
+        /// <summary>raw.githubusercontent 地址 → 国内可访问的镜像地址列表。</summary>
+        private static string[] Mirrors(string url)
+        {
+            List<string> list = new List<string>();
+            const string rawPrefix = "https://raw.githubusercontent.com/";
+            if (!string.IsNullOrEmpty(url) && url.StartsWith(rawPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                list.Add("https://ghproxy.net/" + url);
+                string rest = url.Substring(rawPrefix.Length);
+                string[] seg = rest.Split(new char[] { '/' }, 4);
+                if (seg.Length == 4)
+                    list.Add("https://cdn.jsdelivr.net/gh/" + seg[0] + "/" + seg[1] + "@" + seg[2] + "/" + seg[3]);
+            }
+            return list.ToArray();
+        }
+
+        private static UpdateInfo CheckOne(string url, int timeoutMs)
         {
             UpdateInfo info = new UpdateInfo();
             EnsureTls();
             try
             {
-                if (string.IsNullOrEmpty(url)) url = DefaultUrl;
                 string body = HttpGet(url, timeoutMs);
                 if (string.IsNullOrEmpty(body))
                 {
