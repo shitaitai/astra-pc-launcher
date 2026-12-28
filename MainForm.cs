@@ -4394,6 +4394,7 @@ namespace Zogos
         // ---------------- 检查更新 ----------------
 
         private UpdateInfo _updateInfo;
+        private string _autoUpdateShown = "";   // 本次启动已经自动弹过更新窗的版本号
 
         private string UpdateUrl()
         {
@@ -4428,6 +4429,12 @@ namespace Zogos
                                     try { _hub.Invalidate(); } catch { }
                                     Log.Info(L.T("发现新版本 v") + info.Version + L.T("（当前 v") + Log.Version + L.T("）"));
                                     SetStatus(L.T("发现新版本 v") + info.Version + L.T("，点左下角版本标签查看"));
+                                    // 自动检测更新：发现新版本直接把检查更新窗弹出来（每次启动最多弹一次）
+                                    if (_autoUpdateShown != info.Version)
+                                    {
+                                        _autoUpdateShown = info.Version;
+                                        try { OpenUpdate(); } catch { }
+                                    }
                                 }
                                 else if (info != null && info.Ok)
                                 {

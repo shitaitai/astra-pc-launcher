@@ -42,6 +42,10 @@ namespace Zogos
         private float _swipeT;
         private int _swipeUses;
         private Panel _swipe;
+        private ZVideoWall _swipeWall;        // 刷卡动画视频（Zogos.Swipe.mp4）；没有就退回老的 GDI 动画
+        private bool _swipeUseVideo;
+        private System.Diagnostics.Stopwatch _swipeWatch;
+        private const float SwipeVideoMs = 4070f;   // 视频时长 4.07 秒
         private Image _cardImg;
         private Label _lbPaperTitle, _lbPaperSub, _lbAvatarName, _lbUses, _lbStatus, _lbNotice;
         private TextBox _tTheme, _tKeep, _tAvoid, _tLang, _tScale, _tPre, _tOther;
@@ -712,6 +716,29 @@ namespace Zogos
         private string _pendingMail, _pendingBody, _pendingSubject;
         private bool _swipeDemo;
 
+        /// <summary>把内嵌的刷卡动画视频（Zogos.Swipe.mp4）落到缓存目录，返回文件路径；没有资源返回 null。</summary>
+        private string MaterializeSwipeVideo()
+        {
+            try
+            {
+                string path = Path.Combine(ZVideoWall.CacheRoot, "swipe.mp4");
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Zogos.Swipe.mp4"))
+                {
+                    if (s == null) return null;
+                    long need = s.Length;
+                    if (File.Exists(path) && new FileInfo(path).Length == need) return path;
+                    using (FileStream fs = new FileStream(path, FileMode.Create, FileAccess.Write))
+                    {
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = s.Read(buf, 0, buf.Length)) > 0) fs.Write(buf, 0, n);
+                    }
+                }
+                return path;
+            }
+            catch { return null; }
+        }
+
         private void StartSwipe(int uses)
         {
             _swipeUses = uses;
@@ -719,17 +746,50 @@ namespace Zogos
             _swipe.Bounds = new Rectangle(0, 0, ClientSize.Width, ClientSize.Height);
             _swipe.Visible = true;
             _swipe.BringToFront();
+
+            // 有内嵌的刷卡动画视频就播视频；没有（或没 ffmpeg）就退回老的 GDI 逐帧动画
+            _swipeUseVideo = false;
+            try
+            {
+                if (_swipeWall != null) { try { _swipeWall.Dispose(); } catch { } _swipeWall = null; }
+                string mp4 = MaterializeSwipeVideo();
+                if (mp4 != null)
+                {
+                    ZVideoWall wall = new ZVideoWall(mp4, Path.Combine(ZVideoWall.CacheRoot, "swipecache"));
+                    wall.Host = _swipe;
+                    wall.SetFrameSize(_swipe.Width, _swipe.Height);
+                    wall.Advanced += delegate(object s, EventArgs e) { try { if (_swipe.Visible) _swipe.Invalidate(); } catch { } };
+                    wall.Start();
+                    _swipeWall = wall;
+                    _swipeUseVideo = true;
+                }
+            }
+            catch { _swipeUseVideo = false; }
+
+            _swipeWatch = System.Diagnostics.Stopwatch.StartNew();
             _swipeTimer.Start();
         }
 
         private void SwipeTick()
         {
-            _swipeT += 0.019f;
+            if (_swipeUseVideo)
+            {
+                // 视频版：进度按真实时间走（片子 4.07 秒）
+                double ms = _swipeWatch == null ? 0 : _swipeWatch.Elapsed.TotalMilliseconds;
+                _swipeT = (float)(ms / SwipeVideoMs);
+                if (_swipeT > 1f) _swipeT = 1f;
+            }
+            else
+            {
+                _swipeT += 0.019f;
+            }
             if (_swipeT < 1f) { _swipe.Invalidate(); return; }
 
             _swipeT = 1f;
             _swipeTimer.Stop();
             _swipe.Visible = false;
+            try { if (_swipeWall != null) { _swipeWall.Dispose(); _swipeWall = null; } } catch { }
+            _swipeUseVideo = false;
             RefreshUses();
             _lbStatus.Text = L.T("委托单已盖章送出。");
             if (_swipeDemo) { _swipeDemo = false; return; }
@@ -792,16 +852,32 @@ namespace Zogos
             if (w < 80 || h < 80) return;
             float p = _swipeT;
 
-            using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(0, 0, w, h),
-                Color.FromArgb(12, 16, 30), Color.FromArgb(3, 4, 9), 90f))
-                g.FillRectangle(bg, 0, 0, w, h);
-
-            for (int i = 0; i < _stars.Count; i++)
+            bool video = _swipeUseVideo && _swipeWall != null;
+            bool hasFrame = video && _swipeWall.Current != null;
+            if (hasFrame)
             {
-                int px = (int)(_stars[i].X * w / 1600f), py = (int)(_stars[i].Y * h / 1000f);
-                int al = 40 + (int)(_starSize[i] * 55);
-                using (SolidBrush sb = new SolidBrush(Color.FromArgb(Math.Min(190, al), 150, 205, 235)))
-                    g.FillEllipse(sb, px, py, _starSize[i], _starSize[i]);
+                // 整屏铺视频帧（等比铺满裁切）；文字、进度条仍由 GDI 叠在上面
+                try { _swipeWall.Draw(g, new Rectangle(0, 0, w, h), 1f, 255); } catch { }
+                using (LinearGradientBrush tb = new LinearGradientBrush(new Rectangle(0, 0, w, 118),
+                    Color.FromArgb(165, 4, 8, 16), Color.FromArgb(0, 4, 8, 16), 90f))
+                    g.FillRectangle(tb, 0, 0, w, 118);
+                using (LinearGradientBrush bb = new LinearGradientBrush(new Rectangle(0, h - 150, w, 150),
+                    Color.FromArgb(0, 4, 8, 16), Color.FromArgb(205, 4, 8, 16), 90f))
+                    g.FillRectangle(bb, 0, h - 150, w, 150);
+            }
+            else
+            {
+                using (LinearGradientBrush bg = new LinearGradientBrush(new Rectangle(0, 0, w, h),
+                    Color.FromArgb(12, 16, 30), Color.FromArgb(3, 4, 9), 90f))
+                    g.FillRectangle(bg, 0, 0, w, h);
+
+                for (int i = 0; i < _stars.Count; i++)
+                {
+                    int px = (int)(_stars[i].X * w / 1600f), py = (int)(_stars[i].Y * h / 1000f);
+                    int al = 40 + (int)(_starSize[i] * 55);
+                    using (SolidBrush sb = new SolidBrush(Color.FromArgb(Math.Min(190, al), 150, 205, 235)))
+                        g.FillEllipse(sb, px, py, _starSize[i], _starSize[i]);
+                }
             }
 
             using (Font ft = Brush(19f))
@@ -809,13 +885,20 @@ namespace Zogos
             {
                 ct.Alignment = StringAlignment.Center;
                 using (SolidBrush b = new SolidBrush(Color.FromArgb(206, 168, 92)))
-                    g.DrawString(L.T("二 源 通 道 · 钥 匙 卡"), ft, b, new RectangleF(0, h / 2 - 172, w, 40), ct);
+                    g.DrawString(L.T("二 源 通 道 · 钥 匙 卡"), ft, b, new RectangleF(0, hasFrame ? 30 : h / 2 - 172, w, 40), ct);
             }
 
-            // 读卡槽
+            // 版面锚点（视频模式与 GDI 模式共用）
             int slotW = Math.Min(560, w - 160);
             int slotH = 168;
             int sx = (w - slotW) / 2, sy = h / 2 - 56;
+            float cw = 150f, ch = 238f;
+            float holdX = sx + (slotW - cw) / 2f;
+            float cy = sy + slotH / 2f - ch / 2f;
+
+            if (!video)
+            {
+            // 读卡槽
             Rectangle slot = new Rectangle(sx, sy, slotW, slotH);
             using (GraphicsPath sp = Round(slot, 20))
             {
@@ -841,15 +924,12 @@ namespace Zogos
             }
 
             // 卡片位置
-            float cw = 150f, ch = 238f;
             float startX = sx - cw - 40f;
-            float holdX = sx + (slotW - cw) / 2f;
             float outX = sx + slotW + 50f;
             float cx;
             if (p < 0.42f) cx = startX + (holdX - startX) * (p / 0.42f);
             else if (p < 0.74f) cx = holdX;
             else cx = holdX + (outX - holdX) * ((p - 0.74f) / 0.26f);
-            float cy = sy + slotH / 2f - ch / 2f;
 
             RectangleF card = new RectangleF(cx, cy, cw, ch);
             if (p >= 0.42f && p < 0.80f)
@@ -887,6 +967,7 @@ namespace Zogos
                     g.FillRectangle(sb, bx - 12, card.Y, 24, ch);
                 }
             }
+            }   // end if (!video)：视频模式不再画读卡槽/卡片/扫描光带
 
             // 阶段文案
             string tip;
@@ -914,7 +995,7 @@ namespace Zogos
                     ct.Alignment = StringAlignment.Center;
                     using (SolidBrush b = new SolidBrush(Color.FromArgb(al, PinkInk)))
                         g.DrawString(L.T("-") + _swipeUses + L.T(" 耐久"), ft, b,
-                            new RectangleF(holdX - 120, card.Y - 62 - q * 26, cw + 240, 40), ct);
+                            new RectangleF(holdX - 120, cy - 62 - q * 26, cw + 240, 40), ct);
                 }
             }
 
