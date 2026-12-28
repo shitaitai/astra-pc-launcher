@@ -509,8 +509,179 @@ namespace Zogos
     // =====================================================================
     //  视频背景：ffmpeg 抽帧 → 循环播放（不依赖浏览器内核）
     // =====================================================================
+    // =====================================================================
+    //  背景视频墙：内置 Windows Media Foundation 解码（系统自带组件，不依赖外部 ffmpeg）
+    //  —— 进程内用 IMFSourceReader 把 mp4 解成 RGB32 帧灌进队列，UI 线程 24fps 取帧合成切片；
+    //     Media Foundation 不可用时自动退回外部 ffmpeg 管线。
+    // =====================================================================
+    [ComImport, Guid("2cd2d921-c447-44a7-a13c-4adabfc247e3"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface MfAttr
+    {
+        [PreserveSig] int GetItem(ref Guid guidKey, IntPtr pValue);
+        [PreserveSig] int GetItemType(ref Guid guidKey, out int pType);
+        [PreserveSig] int CompareItem(ref Guid guidKey, IntPtr Value, out int pbResult);
+        [PreserveSig] int Compare(MfAttr pTheirs, int MatchType, out int pbResult);
+        [PreserveSig] int GetUINT32(ref Guid guidKey, out uint punValue);
+        [PreserveSig] int GetUINT64(ref Guid guidKey, out ulong punValue);
+        [PreserveSig] int GetDouble(ref Guid guidKey, out double pfValue);
+        [PreserveSig] int GetGUID(ref Guid guidKey, out Guid pguidValue);
+        [PreserveSig] int GetStringLength(ref Guid guidKey, out uint pcchLength);
+        [PreserveSig] int GetString(ref Guid guidKey, IntPtr pwszValue, uint cchBufSize, out uint pcchLength);
+        [PreserveSig] int GetAllocatedString(ref Guid guidKey, out IntPtr ppwszValue, out uint pcchLength);
+        [PreserveSig] int GetBlobSize(ref Guid guidKey, out uint pcbBlobSize);
+        [PreserveSig] int GetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize, out uint pcbBlobSize);
+        [PreserveSig] int GetAllocatedBlob(ref Guid guidKey, out IntPtr ppBuf, out uint pcbSize);
+        [PreserveSig] int GetUnknown(ref Guid guidKey, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int SetItem(ref Guid guidKey, IntPtr Value);
+        [PreserveSig] int DeleteItem(ref Guid guidKey);
+        [PreserveSig] int DeleteAllItems();
+        [PreserveSig] int SetUINT32(ref Guid guidKey, uint unValue);
+        [PreserveSig] int SetUINT64(ref Guid guidKey, ulong unValue);
+        [PreserveSig] int SetDouble(ref Guid guidKey, double fValue);
+        [PreserveSig] int SetGUID(ref Guid guidKey, ref Guid guidValue);
+        [PreserveSig] int SetString(ref Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+        [PreserveSig] int SetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize);
+        [PreserveSig] int SetUnknown(ref Guid guidKey, [MarshalAs(UnmanagedType.IUnknown)] object pUnknown);
+        [PreserveSig] int LockStore();
+        [PreserveSig] int UnlockStore();
+        [PreserveSig] int GetCount(out uint pcItems);
+        [PreserveSig] int GetItemByIndex(uint unIndex, out Guid pguidKey, IntPtr pValue);
+        [PreserveSig] int CopyAllItems(MfAttr pDest);
+    }
+
+    [ComImport, Guid("44ae0fa8-ea31-4109-8d2e-4cae4997c555"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface MfMediaType
+    {
+        [PreserveSig] int GetItem(ref Guid guidKey, IntPtr pValue);
+        [PreserveSig] int GetItemType(ref Guid guidKey, out int pType);
+        [PreserveSig] int CompareItem(ref Guid guidKey, IntPtr Value, out int pbResult);
+        [PreserveSig] int Compare(MfAttr pTheirs, int MatchType, out int pbResult);
+        [PreserveSig] int GetUINT32(ref Guid guidKey, out uint punValue);
+        [PreserveSig] int GetUINT64(ref Guid guidKey, out ulong punValue);
+        [PreserveSig] int GetDouble(ref Guid guidKey, out double pfValue);
+        [PreserveSig] int GetGUID(ref Guid guidKey, out Guid pguidValue);
+        [PreserveSig] int GetStringLength(ref Guid guidKey, out uint pcchLength);
+        [PreserveSig] int GetString(ref Guid guidKey, IntPtr pwszValue, uint cchBufSize, out uint pcchLength);
+        [PreserveSig] int GetAllocatedString(ref Guid guidKey, out IntPtr ppwszValue, out uint pcchLength);
+        [PreserveSig] int GetBlobSize(ref Guid guidKey, out uint pcbBlobSize);
+        [PreserveSig] int GetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize, out uint pcbBlobSize);
+        [PreserveSig] int GetAllocatedBlob(ref Guid guidKey, out IntPtr ppBuf, out uint pcbSize);
+        [PreserveSig] int GetUnknown(ref Guid guidKey, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int SetItem(ref Guid guidKey, IntPtr Value);
+        [PreserveSig] int DeleteItem(ref Guid guidKey);
+        [PreserveSig] int DeleteAllItems();
+        [PreserveSig] int SetUINT32(ref Guid guidKey, uint unValue);
+        [PreserveSig] int SetUINT64(ref Guid guidKey, ulong unValue);
+        [PreserveSig] int SetDouble(ref Guid guidKey, double fValue);
+        [PreserveSig] int SetGUID(ref Guid guidKey, ref Guid guidValue);
+        [PreserveSig] int SetString(ref Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+        [PreserveSig] int SetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize);
+        [PreserveSig] int SetUnknown(ref Guid guidKey, [MarshalAs(UnmanagedType.IUnknown)] object pUnknown);
+        [PreserveSig] int LockStore();
+        [PreserveSig] int UnlockStore();
+        [PreserveSig] int GetCount(out uint pcItems);
+        [PreserveSig] int GetItemByIndex(uint unIndex, out Guid pguidKey, IntPtr pValue);
+        [PreserveSig] int CopyAllItems(MfAttr pDest);
+        [PreserveSig] int GetMajorType(out Guid pguidMajorType);
+        [PreserveSig] int IsCompressedFormat(out bool pfCompressed);
+        [PreserveSig] int IsEqual(MfMediaType pIMediaType, out uint pdwFlags);
+        [PreserveSig] int GetRepresentation(Guid guidRepresentation, out IntPtr ppvRepresentation);
+        [PreserveSig] int FreeRepresentation(Guid guidRepresentation, IntPtr pvRepresentation);
+    }
+
+    [ComImport, Guid("c40a00f2-b93a-4d80-ae8c-5a1c634f58e4"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface MfSample
+    {
+        [PreserveSig] int GetItem(ref Guid guidKey, IntPtr pValue);
+        [PreserveSig] int GetItemType(ref Guid guidKey, out int pType);
+        [PreserveSig] int CompareItem(ref Guid guidKey, IntPtr Value, out int pbResult);
+        [PreserveSig] int Compare(MfAttr pTheirs, int MatchType, out int pbResult);
+        [PreserveSig] int GetUINT32(ref Guid guidKey, out uint punValue);
+        [PreserveSig] int GetUINT64(ref Guid guidKey, out ulong punValue);
+        [PreserveSig] int GetDouble(ref Guid guidKey, out double pfValue);
+        [PreserveSig] int GetGUID(ref Guid guidKey, out Guid pguidValue);
+        [PreserveSig] int GetStringLength(ref Guid guidKey, out uint pcchLength);
+        [PreserveSig] int GetString(ref Guid guidKey, IntPtr pwszValue, uint cchBufSize, out uint pcchLength);
+        [PreserveSig] int GetAllocatedString(ref Guid guidKey, out IntPtr ppwszValue, out uint pcchLength);
+        [PreserveSig] int GetBlobSize(ref Guid guidKey, out uint pcbBlobSize);
+        [PreserveSig] int GetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize, out uint pcbBlobSize);
+        [PreserveSig] int GetAllocatedBlob(ref Guid guidKey, out IntPtr ppBuf, out uint pcbSize);
+        [PreserveSig] int GetUnknown(ref Guid guidKey, ref Guid riid, out IntPtr ppv);
+        [PreserveSig] int SetItem(ref Guid guidKey, IntPtr Value);
+        [PreserveSig] int DeleteItem(ref Guid guidKey);
+        [PreserveSig] int DeleteAllItems();
+        [PreserveSig] int SetUINT32(ref Guid guidKey, uint unValue);
+        [PreserveSig] int SetUINT64(ref Guid guidKey, ulong unValue);
+        [PreserveSig] int SetDouble(ref Guid guidKey, double fValue);
+        [PreserveSig] int SetGUID(ref Guid guidKey, ref Guid guidValue);
+        [PreserveSig] int SetString(ref Guid guidKey, [MarshalAs(UnmanagedType.LPWStr)] string wszValue);
+        [PreserveSig] int SetBlob(ref Guid guidKey, IntPtr pBuf, uint cbBufSize);
+        [PreserveSig] int SetUnknown(ref Guid guidKey, [MarshalAs(UnmanagedType.IUnknown)] object pUnknown);
+        [PreserveSig] int LockStore();
+        [PreserveSig] int UnlockStore();
+        [PreserveSig] int GetCount(out uint pcItems);
+        [PreserveSig] int GetItemByIndex(uint unIndex, out Guid pguidKey, IntPtr pValue);
+        [PreserveSig] int CopyAllItems(MfAttr pDest);
+        [PreserveSig] int GetSampleFlags(out uint pdwSampleFlags);
+        [PreserveSig] int SetSampleFlags(uint dwSampleFlags);
+        [PreserveSig] int GetSampleTime(out long phnsSampleTime);
+        [PreserveSig] int SetSampleTime(long hnsSampleTime);
+        [PreserveSig] int GetSampleDuration(out long phnsSampleDuration);
+        [PreserveSig] int SetSampleDuration(long hnsSampleDuration);
+        [PreserveSig] int GetBufferCount(out uint pdwBufferCount);
+        [PreserveSig] int GetBufferByIndex(uint dwIndex, out MfBuffer ppBuffer);
+        [PreserveSig] int ConvertToContiguousBuffer(out MfBuffer ppBuffer);
+        [PreserveSig] int AddBuffer(MfBuffer pBuffer);
+        [PreserveSig] int RemoveBufferByIndex(uint dwIndex);
+        [PreserveSig] int RemoveAllBuffers();
+        [PreserveSig] int GetTotalLength(out uint pcbTotalLength);
+        [PreserveSig] int CopyToBuffer(MfBuffer pBuffer);
+    }
+
+    [ComImport, Guid("045fa593-8799-42b8-bc8d-8968c6453507"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface MfBuffer
+    {
+        [PreserveSig] int Lock(out IntPtr ppbBuffer, out uint pcbMaxLength, out uint pcbCurrentLength);
+        [PreserveSig] int Unlock();
+        [PreserveSig] int GetCurrentLength(out uint pcbCurrentLength);
+        [PreserveSig] int SetCurrentLength(uint cbCurrentLength);
+        [PreserveSig] int GetMaxLength(out uint pcbMaxLength);
+    }
+
+    [ComImport, Guid("70ae66f2-c809-4e4f-8915-bdcb406b7993"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface MfSourceReader
+    {
+        [PreserveSig] int GetStreamSelection(uint dwStreamIndex, out bool pfSelected);
+        [PreserveSig] int SetStreamSelection(uint dwStreamIndex, bool fSelected);
+        [PreserveSig] int GetNativeMediaType(uint dwStreamIndex, uint dwMediaTypeIndex, out MfMediaType ppMediaType);
+        [PreserveSig] int GetCurrentMediaType(uint dwStreamIndex, out MfMediaType ppMediaType);
+        [PreserveSig] int SetCurrentMediaType(uint dwStreamIndex, IntPtr pdwReserved, MfMediaType pMediaType);
+        [PreserveSig] int SetCurrentPosition(ref Guid guidTimeFormat, IntPtr varPosition);
+        [PreserveSig] int ReadSample(uint dwStreamIndex, uint dwControlFlags, out uint pdwActualStreamIndex, out uint pdwStreamFlags, out long pllTimestamp, out MfSample ppSample);
+        [PreserveSig] int Flush(uint dwStreamIndex);
+        [PreserveSig] int GetServiceForStream(uint dwStreamIndex, ref Guid guidService, ref Guid riid, out IntPtr ppvObject);
+        [PreserveSig] int GetPresentationAttribute(uint dwStreamIndex, ref Guid guidAttribute, IntPtr pvarAttribute);
+    }
+
     public class ZVideoWall : IDisposable
     {
+        [DllImport("mfplat.dll")] private static extern int MFStartup(int version, int flags);
+        [DllImport("mfplat.dll")] private static extern int MFShutdown();
+        [DllImport("mfplat.dll")] private static extern int MFCreateMediaType(out MfMediaType ppMFType);
+        [DllImport("mfplat.dll")] private static extern int MFCreateAttributes(out MfAttr ppMFAttributes, uint cInitialSize);
+        [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode)] private static extern int MFCreateSourceReaderFromURL(string pwszURL, MfAttr pAttributes, out MfSourceReader ppSourceReader);
+
+        private static Guid G_MT_MAJOR_TYPE = new Guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f");
+        private static Guid G_MT_SUBTYPE = new Guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5");
+        private static Guid G_MT_FRAME_SIZE = new Guid("1652c33d-d6b2-4012-b834-72030849a37d");
+        private static Guid G_MEDIA_VIDEO = new Guid("73646976-0000-0010-8000-00aa00389b71");
+        private static Guid G_FMT_RGB32 = new Guid("00000016-0000-0010-8000-00aa00389b71");
+        private static Guid G_SR_ENABLE_VP = new Guid("fb394f3d-ccf1-42ee-bbb3-f18367127c4d");
+        private static Guid G_SR_ENABLE_ADV_VP = new Guid("0f81da2c-b537-4672-a8b2-a681b17307a3");
+        private const uint SR_FIRST_VIDEO = 0xFFFFFFFC;
+        private const uint SR_ALL_STREAMS = 0xFFFFFFFE;
+        private const int MF_VERSION_2_70 = 0x00020070;
+
         private volatile string _mp4;      // 换配色时整支片子换掉，所以不能 readonly
         private readonly string _cache;
         private FastClock _timer;
@@ -522,6 +693,7 @@ namespace Zogos
         private readonly object _qlock = new object();
         private Bitmap _cur;
         private volatile int _fw, _fh;
+        private volatile bool _mfBroken;
 
         public bool Ready;
         public bool Failed;
@@ -529,7 +701,7 @@ namespace Zogos
         public Control Host;    // UI 线程上的宿主控件（FastClock 用）
         public event EventHandler Advanced;
 
-        /// <summary>mp4 直接喂给 ffmpeg 解码成裸帧，不再落 JPEG 帧缓存 —— 支持整段视频。</summary>
+        /// <summary>mp4 直接播放：内置 Media Foundation 解码（不依赖外部 ffmpeg），失败时退回 ffmpeg。</summary>
         public ZVideoWall(string mp4, string cacheDir)
         {
             _mp4 = mp4;
@@ -549,7 +721,7 @@ namespace Zogos
         }
 
         /// <summary>
-        /// 换片子：只改路径并杀掉当前解码进程，保留最后一帧继续显示。
+        /// 换片子：只改路径并杀掉当前外部解码进程，保留最后一帧继续显示。
         /// 新片第一帧到达前画面是"冻结的旧帧"而不是黑屏，正好被配色过渡盖住。
         /// </summary>
         public void SetSource(string mp4)
@@ -570,7 +742,7 @@ namespace Zogos
             if (w < 320 || h < 240) return;
             if (w == _fw && h == _fh) return;
             _fw = w; _fh = h;
-            try { if (_ff != null && !_ff.HasExited) _ff.Kill(); } catch { }   // Pump 会用新尺寸重启
+            try { if (_ff != null && !_ff.HasExited) _ff.Kill(); } catch { }   // 外部解码器会在下一轮用新尺寸重启
         }
 
         public void Start()
@@ -594,20 +766,24 @@ namespace Zogos
             _th.Start();
         }
 
-        // 后台线程：一遍播完就重新拉起 ffmpeg 回到片头，实现循环
+        // 后台线程：一遍播完就重新开一遍，实现循环
         private void Loop()
         {
+            bool mfInit = false;
+            try { mfInit = MFStartup(MF_VERSION_2_70, 0) == 0; } catch { mfInit = false; }
             int fails = 0;
             while (!_stop)
             {
                 int got = 0;
-                try { got = Pump(); }
+                try { got = mfInit ? PumpMf() : PumpFfmpeg(); }
                 catch { got = 0; }
                 if (_stop) break;
                 if (got < 2)
                 {
+                    // MF 若第一遍就一帧没解出来：标坏，下一轮走 ffmpeg 退回
+                    if (mfInit && got == 0) { _mfBroken = true; }
                     fails++;
-                    if (fails >= 3) { Failed = true; return; }
+                    if (fails >= 12) { Failed = true; break; }
                     try { Thread.Sleep(400); } catch { return; }
                 }
                 else
@@ -616,19 +792,111 @@ namespace Zogos
                     try { Thread.Sleep(20); } catch { return; }
                 }
             }
+            if (mfInit) { try { MFShutdown(); } catch { } }
         }
 
-        /// <summary>跑完整段视频（队列满时被自然节流），返回本次拿到的帧数。</summary>
-        private int Pump()
+        /// <summary>内置媒体解码：Media Foundation Source Reader 逐帧读成 RGB32 → 拷进位图 → 入队。
+        /// 返回本次播放读到的帧数。</summary>
+        private int PumpMf()
         {
+            if (_mfBroken) return PumpFfmpeg();
+            string mp4 = _mp4;
+            if (string.IsNullOrEmpty(mp4) || !File.Exists(mp4)) { Failed = true; return 0; }
+            int w = _fw, h = _fh;
+            int need = w * h * 4;
+            MfAttr attrs = null;
+            MfSourceReader reader = null;
+            MfMediaType mt = null;
+            int got = 0;
+            try
+            {
+                if (MFCreateAttributes(out attrs, 4) != 0 || attrs == null) { _mfBroken = true; return 0; }
+                attrs.SetUINT32(ref G_SR_ENABLE_VP, 1);
+                attrs.SetUINT32(ref G_SR_ENABLE_ADV_VP, 1);     // 允许缩放输出到窗口尺寸
+                if (MFCreateSourceReaderFromURL(mp4, attrs, out reader) != 0 || reader == null) { _mfBroken = true; return 0; }
+                reader.SetStreamSelection(SR_ALL_STREAMS, false);
+                reader.SetStreamSelection(SR_FIRST_VIDEO, true);
+                if (MFCreateMediaType(out mt) != 0 || mt == null) { _mfBroken = true; return 0; }
+                mt.SetGUID(ref G_MT_MAJOR_TYPE, ref G_MEDIA_VIDEO);
+                mt.SetGUID(ref G_MT_SUBTYPE, ref G_FMT_RGB32);
+                ulong fs = ((ulong)(uint)w << 32) | (uint)h;
+                mt.SetUINT64(ref G_MT_FRAME_SIZE, fs);
+                if (reader.SetCurrentMediaType(SR_FIRST_VIDEO, IntPtr.Zero, mt) != 0) { _mfBroken = true; return 0; }
+
+                byte[] buf = new byte[need];
+                while (!_stop && mp4 == _mp4 && w == _fw && h == _fh)
+                {
+                    uint ai, flags; long ts; MfSample sample;
+                    int hr = reader.ReadSample(SR_FIRST_VIDEO, 0, out ai, out flags, out ts, out sample);
+                    if (hr != 0) break;
+                    if ((flags & 0x2) != 0) break;          // 播到片尾 → 回到 Loop 重开一遍
+                    if (sample == null) continue;
+                    MfBuffer mb = null;
+                    try
+                    {
+                        if (sample.ConvertToContiguousBuffer(out mb) != 0 || mb == null) continue;
+                        IntPtr p; uint maxLen, curLen;
+                        if (mb.Lock(out p, out maxLen, out curLen) != 0) continue;
+                        try
+                        {
+                            if (curLen >= (uint)need && p != IntPtr.Zero)
+                            {
+                                Bitmap bmp = Rent(w, h);
+                                BitmapData bd = bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppPArgb);
+                                try
+                                {
+                                    int rb = w * 4;
+                                    if (bd.Stride == rb)
+                                    {
+                                        Marshal.Copy(p, buf, 0, need);
+                                        Marshal.Copy(buf, 0, bd.Scan0, need);
+                                    }
+                                    else
+                                    {
+                                        for (int y = 0; y < h; y++)
+                                        {
+                                            Marshal.Copy((IntPtr)((long)p + (long)y * rb), buf, 0, rb);
+                                            Marshal.Copy(buf, 0, (IntPtr)((long)bd.Scan0 + (long)y * bd.Stride), rb);
+                                        }
+                                    }
+                                }
+                                finally { bmp.UnlockBits(bd); }
+                                Push(bmp);
+                                got++;
+                                Ready = true;
+                            }
+                        }
+                        finally { mb.Unlock(); }
+                    }
+                    finally
+                    {
+                        try { if (mb != null) Marshal.ReleaseComObject(mb); } catch { }
+                        try { if (sample != null) Marshal.ReleaseComObject(sample); } catch { }
+                    }
+                }
+            }
+            catch { _mfBroken = true; }
+            finally
+            {
+                try { if (mt != null) Marshal.ReleaseComObject(mt); } catch { }
+                try { if (reader != null) Marshal.ReleaseComObject(reader); } catch { }
+                try { if (attrs != null) Marshal.ReleaseComObject(attrs); } catch { }
+            }
+            return got;
+        }
+
+        /// <summary>外部 ffmpeg 管线（仅当 Media Foundation 不可用时退回）。</summary>
+        private int PumpFfmpeg()
+        {
+            string mp4 = _mp4;
             string ff = FindFfmpeg();
-            if (ff == null || !File.Exists(_mp4)) { Failed = true; return 0; }
+            if (ff == null || string.IsNullOrEmpty(mp4) || !File.Exists(mp4)) { Failed = true; return 0; }
 
             int w = _fw, h = _fh;
             int need = w * h * 4;                  // BGRA
             string vf = "fps=24,scale=" + w + ":" + h
                 + ":force_original_aspect_ratio=increase:flags=bilinear,crop=" + w + ":" + h + ",setsar=1";
-            string args = "-hide_banner -loglevel error -i \"" + _mp4 + "\" -an -vf \"" + vf
+            string args = "-hide_banner -loglevel error -i \"" + mp4 + "\" -an -vf \"" + vf
                 + "\" -f rawvideo -pix_fmt bgra -";
 
             ProcessStartInfo psi = new ProcessStartInfo(ff, args);

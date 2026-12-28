@@ -768,7 +768,7 @@ namespace Zogos
             // 解码器晚一点起（2 秒）：让首屏（静态层、导航、主页白板、模组索引）先画完并响应用户，
             // 再让 24fps 的解码 + 切片合成进场 —— 启动期它们抢同一个 UI 线程时，实测首屏会被拖到十几秒才肯响应
             System.Windows.Forms.Timer st = new System.Windows.Forms.Timer();
-            st.Interval = 2000;
+            st.Interval = 800;
             st.Tick += delegate(object s2, EventArgs e2)
             {
                 st.Stop(); st.Dispose();
@@ -783,8 +783,6 @@ namespace Zogos
             try
             {
                 if (!IsHandleCreated || IsDisposed) return;
-                // 新手引导的遮罩浮窗盖在上面时：背景视频根本看不见，别合成（把 UI 线程让给引导）
-                if (_tour != null && !_tour.IsDisposed) return;
                 // 窗口不在前台（用户在干别的）：背景也看不见，停止切片合成，省 CPU
                 if (!IsForeground()) return;
                 _wallFrames++;
@@ -826,7 +824,14 @@ namespace Zogos
         /// <summary>当前窗口是不是前台窗口（不在前台时背景视频的切片合成直接停掉）。</summary>
         private bool IsForeground()
         {
-            try { return GetForegroundWindow() == Handle; }
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == Handle) return true;
+                // 新手引导浮层/其它自绘浮窗在前台时，主窗背景视频照常合成
+                if (_tour != null && !_tour.IsDisposed && fg == _tour.Handle) return true;
+                return false;
+            }
             catch { return true; }
         }
 

@@ -43,7 +43,7 @@ namespace Zogos
         [DllImport("user32.dll")] private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
         [DllImport("gdi32.dll")] private static extern IntPtr CreateCompatibleDC(IntPtr hDC);
         [DllImport("gdi32.dll")] private static extern bool DeleteDC(IntPtr hdc);
-        [DllImport("user32.dll")] private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObj);
+        [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObj);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr hObj);
 
         private readonly Form _owner;
@@ -225,7 +225,7 @@ namespace Zogos
             if (_bmp == null || _bmp.Width != w || _bmp.Height != h)
             {
                 if (_bmp != null) { try { _bmp.Dispose(); } catch { } }
-                _bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+                _bmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             }
             if (_staticBmp == null || _staticStep != _idx || _staticSize.Width != w || _staticSize.Height != h
                 || _staticHotNext != _hotNext || _staticHotSkip != _hotSkip)
@@ -262,7 +262,7 @@ namespace Zogos
         {
             int total = _steps.Count;
             if (_staticBmp != null) { try { _staticBmp.Dispose(); } catch { } }
-            _staticBmp = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            _staticBmp = new Bitmap(w, h, PixelFormat.Format32bppPArgb);
             _staticStep = _idx;
             _staticSize = new Size(w, h);
             _staticHotNext = _hotNext; _staticHotSkip = _hotSkip;
@@ -513,25 +513,53 @@ namespace Zogos
                 g.DrawPolygon(p, pts);
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public int biSize; public int biWidth; public int biHeight; public short biPlanes; public short biBitCount;
+            public int biCompression; public int biSizeImage; public int biXPelsPerMeter; public int biYPelsPerMeter;
+            public int biClrUsed; public int biClrImportant;
+        }
+        [DllImport("gdi32.dll")] private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFOHEADER pbmi, uint usage, out IntPtr bits, IntPtr hSection, uint offset);
+
+        /// <summary>把 32 位预乘 ARGB 的 _bmp 交给分层窗口。
+        /// 不能再用 Bitmap.GetHbitmap：它丢掉 alpha 通道（32bpp 位图转 HBITMAP 时透明信息没了），
+        /// UpdateLayeredWindow 直接失败 → 引导层看不见却照样挡点击。这里改用 CreateDIBSection 自己拷像素。</summary>
         private void PushLayered()
         {
             if (_bmp == null) return;
             IntPtr screenDc = IntPtr.Zero, memDc = IntPtr.Zero, hBmp = IntPtr.Zero, old = IntPtr.Zero;
             try
             {
+                int w = _bmp.Width, h = _bmp.Height;
                 screenDc = GetDC(IntPtr.Zero);
                 memDc = CreateCompatibleDC(screenDc);
-                hBmp = _bmp.GetHbitmap(Color.FromArgb(0));
+                BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
+                bi.biSize = 40; bi.biWidth = w; bi.biHeight = -h; bi.biPlanes = 1; bi.biBitCount = 32; bi.biCompression = 0;
+                IntPtr bits;
+                hBmp = CreateDIBSection(memDc, ref bi, 0, out bits, IntPtr.Zero, 0);
+                if (hBmp == IntPtr.Zero || bits == IntPtr.Zero) return;
+                int rowBytes = w * 4;
+                byte[] buf = new byte[rowBytes * h];
+                BitmapData bd = _bmp.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
+                try
+                {
+                    if (bd.Stride == rowBytes) Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
+                    else for (int y = 0; y < h; y++) Marshal.Copy((IntPtr)((long)bd.Scan0 + (long)y * bd.Stride), buf, y * rowBytes, rowBytes);
+                }
+                finally { _bmp.UnlockBits(bd); }
+                Marshal.Copy(buf, 0, bits, buf.Length);
+
                 old = SelectObject(memDc, hBmp);
                 POINT pDst = new POINT(); pDst.X = _win.X; pDst.Y = _win.Y;
-                SIZE sz = new SIZE(); sz.W = _bmp.Width; sz.H = _bmp.Height;
+                SIZE sz = new SIZE(); sz.W = w; sz.H = h;
                 POINT pSrc = new POINT(); pSrc.X = 0; pSrc.Y = 0;
                 BLENDFUNCTION bf = new BLENDFUNCTION();
                 bf.BlendOp = 0; bf.BlendFlags = 0; bf.SourceConstantAlpha = 255; bf.AlphaFormat = 1;
                 bool ok = UpdateLayeredWindow(this.Handle, screenDc, ref pDst, ref sz, memDc, ref pSrc, 0, ref bf, 2);
                 if (!ok && !_ulwWarned) { _ulwWarned = true; try { Log.Warn("[tour] UpdateLayeredWindow 失败 err=" + Marshal.GetLastWin32Error()); } catch { } }
             }
-            catch { }
+            catch (Exception ex) { if (!_ulwWarned) { _ulwWarned = true; try { Log.Warn("[tour] PushLayered 异常：" + ex.Message); } catch { } } }
             finally
             {
                 try
