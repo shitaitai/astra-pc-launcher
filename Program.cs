@@ -855,6 +855,23 @@ namespace Zogos
                 for (int i = 0; i < 40; i++) { Application.DoEvents(); Thread.Sleep(60); }
                 ShotRect(mf.Bounds, Path.Combine(dir, "guildmenu.png"));
                 Console.WriteLine("guildmenu shot ok");
+                try
+                {
+                    if (mf.Items.Count > 0)
+                    {
+                        GuildDetailForm df = new GuildDetailForm(mf.Items[0], mf.CoverOf(0));
+                        df.StartPosition = FormStartPosition.Manual;
+                        df.Location = new Point(0, 0);
+                        df.TopMost = true;
+                        df.Show();
+                        df.Activate();
+                        for (int i = 0; i < 30; i++) { Application.DoEvents(); Thread.Sleep(60); }
+                        ShotRect(df.Bounds, Path.Combine(dir, "guilddetail.png"));
+                        Console.WriteLine("guilddetail shot ok");
+                        try { df.Close(); df.Dispose(); } catch { }
+                    }
+                }
+                catch (Exception ex2) { Console.WriteLine("guilddetail shot fail " + ex2.Message); }
                 try { mf.Close(); mf.Dispose(); } catch { }
                 Tr(dir, "guild-shot: done");
             }
