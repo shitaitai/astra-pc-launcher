@@ -137,6 +137,7 @@ namespace Zogos
         private PackFeedForm _feed;
         private GuildForm _guild;
         private GuildMenuForm _menu;
+        private GuildDetailForm _detail;
 
         /// <summary>资源页下完极简包，把压缩包路径抛给主窗。</summary>
         public event Action<string> MiniPackZipRequested;
@@ -172,7 +173,7 @@ namespace Zogos
             Controls.Add(_lbTitle);
 
             _lbHint = new Label();
-            _lbHint.Text = L.T("选一扇门进入：创世神界门直达内置资源表；二源通道进入冒险者工会（整合包菜单 · 定制窗口）。");
+            _lbHint.Text = L.T("选一扇门进入：创世神界门直达内置资源表；二源通道进入星环委托所（整合包菜单 · 定制窗口）。");
             _lbHint.Font = Fonts.F(9f);
             _lbHint.ForeColor = Pal.TextSub;
             Controls.Add(_lbHint);
@@ -187,14 +188,14 @@ namespace Zogos
 
             _doorB = new GateDoor();
             _doorB.Title = L.T("二源通道");
-            _doorB.Sub = L.T("冒险者工会 · 需要钥匙卡 · 极简包需自备本体");
+            _doorB.Sub = L.T("星环委托所 · 需要钥匙卡 · 极简包需自备本体");
             _doorB.Badge = SecondGate.State.HasKey ? L.T("二源 · 已持卡") : L.T("二源 · 暂无钥匙卡");
             _doorB.Accent = Color.FromArgb(64, 196, 214);
             if (!SecondGate.State.HasKey) _doorB.Locked = true;
             _doorB.Click += delegate(object s, EventArgs e) { CurtainSwitch(delegate { OpenDoor(true); }); };
             Controls.Add(_doorB);
 
-            // 二源通道内的二级界面：定制铺（旧入口；现在入口挪进冒险者工会大厅，这里隐藏）
+            // 二源通道内的二级界面：定制铺（旧入口；现在入口挪进星环委托所大厅，这里隐藏）
             _btnShop = MkBtn(L.T("进入定制铺 ›"), 150, 30, Color.FromArgb(120, 84, 40));
             _btnShop.Click += delegate(object s, EventArgs e) { OpenShop(); };
             _btnShop.Visible = false;
@@ -591,7 +592,7 @@ namespace Zogos
             }
         }
 
-        /// <summary>二源通道 → 冒险者工会大厅。</summary>
+        /// <summary>二源通道 → 星环委托所大厅。</summary>
         private void OpenGuild()
         {
             try
@@ -611,15 +612,16 @@ namespace Zogos
             }
             catch (Exception ex)
             {
-                Log.Error(L.T("打开冒险者工会失败：") + ex.Message);
-                MessageBox.Show(this, L.T("打不开冒险者工会：") + ex.Message, L.T("二源通道"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Log.Error(L.T("打开星环委托所失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开星环委托所：") + ex.Message, L.T("二源通道"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
-        /// <summary>冒险者工会 → 整合包菜单（RPG 菜单风格的列表）。</summary>
+        /// <summary>星环委托所 → 整合包菜单（RPG 菜单风格的列表）。</summary>
         private void OpenMenu()
         {
             if (_guild == null) return;
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
             try
             {
                 _menu = new GuildMenuForm(_st, _ctx);
@@ -634,11 +636,12 @@ namespace Zogos
                     if (MiniPackZipRequested != null) MiniPackZipRequested(zip);
                 };
                 _menu.CountChanged += delegate(int n2) { if (_guild != null && !_guild.IsDisposed) _guild.SetCount(n2); };
+                _menu.DetailRequested += delegate(PackItem item, Image cover) { CurtainSwitch(delegate { OpenDetail(item, cover); }); };
                 Controls.Add(_menu);
                 _menu.Show();
                 _menu.BringToFront();
                 _btnBack.BringToFront();
-                _btnBack.Text = L.T("‹ 返回工会");
+                _btnBack.Text = _guild != null ? L.T("‹ 返回委托所") : L.T("‹ 返回门厅");
                 LayoutAll();
             }
             catch (Exception ex)
@@ -650,6 +653,7 @@ namespace Zogos
 
         private void CloseMenu()
         {
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
             if (_menu != null)
             {
                 try { _menu.Dispose(); } catch { }
@@ -661,12 +665,57 @@ namespace Zogos
                 _guild.Visible = true;
                 _guild.BringToFront();
             }
-            _btnBack.Text = L.T("‹ 返回门厅");
+            _btnBack.Text = _guild != null ? L.T("‹ 返回委托所") : L.T("‹ 返回门厅");
+            _btnBack.BringToFront();
+        }
+
+        // 星环委托所 → 菜品详情页（专属菜单界面：完整简介 + 点单）
+        private void OpenDetail(PackItem item, Image cover)
+        {
+            if (_menu == null) return;
+            try
+            {
+                if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
+                _detail = new GuildDetailForm(item, cover);
+                _detail.TopLevel = false;
+                _detail.FormBorderStyle = FormBorderStyle.None;
+                _detail.Dock = DockStyle.Fill;
+                _detail.BackRequested += delegate { CurtainSwitch(delegate { CloseDetail(); }); };
+                _detail.OrderRequested += delegate(PackItem it2)
+                {
+                    // 确认弹窗和下载都交给菜单窗体走原流程（弹在详情页上面）
+                    if (_menu != null) _menu.OrderItem(it2);
+                };
+                Controls.Add(_detail);
+                _detail.Show();
+                _detail.BringToFront();
+                _btnBack.BringToFront();
+                _btnBack.Text = L.T("‹ 返回菜单");
+                LayoutAll();
+            }
+            catch (Exception ex)
+            {
+                Log.Error(L.T("打开菜品详情失败：") + ex.Message);
+                MessageBox.Show(this, L.T("打不开菜品详情：") + ex.Message, L.T("二源通道"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void CloseDetail()
+        {
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
+            LayoutAll();
+            if (_menu != null && !_menu.IsDisposed)
+            {
+                _menu.Visible = true;
+                _menu.BringToFront();
+            }
+            _btnBack.Text = _guild != null ? L.T("‹ 返回委托所") : L.T("‹ 返回门厅");
             _btnBack.BringToFront();
         }
 
         private void CloseGuild()
         {
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
             if (_menu != null) { try { _menu.Dispose(); } catch { } _menu = null; }
             if (_guild != null)
             {
@@ -686,6 +735,7 @@ namespace Zogos
 
         private void BackStepCore()
         {
+            if (_detail != null) { CloseDetail(); return; }
             if (_menu != null) { CloseMenu(); return; }
             if (_shop != null) { CloseShop(); return; }
             if (_guild != null) { CloseGuild(); return; }
@@ -694,6 +744,7 @@ namespace Zogos
 
         private void CloseFeed()
         {
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
             if (_menu != null) { try { _menu.Dispose(); } catch { } _menu = null; }
             if (_shop != null)
             {
@@ -717,6 +768,7 @@ namespace Zogos
 
         private void CloseShop()
         {
+            if (_detail != null) { try { _detail.Dispose(); } catch { } _detail = null; }
             if (_shop != null)
             {
                 try { _shop.Dispose(); } catch { }
@@ -745,7 +797,7 @@ namespace Zogos
                 _shop.Show();
                 _shop.BringToFront();
                 _btnBack.BringToFront();
-                _btnBack.Text = _guild != null ? L.T("‹ 返回工会") : L.T("‹ 返回门厅");
+                _btnBack.Text = _guild != null ? L.T("‹ 返回委托所") : L.T("‹ 返回门厅");
                 LayoutAll();
             }
             catch (Exception ex)
