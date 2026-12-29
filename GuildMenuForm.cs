@@ -112,11 +112,18 @@ namespace Zogos
         public string ReadyZipPath = "";
         /// <summary>菜单载入完成（整合包个数）。</summary>
         public event Action<int> CountChanged;
+        /// <summary>点某一行：翻开这道菜的专属详情页（完整简介）。</summary>
+        public event Action<PackItem, Image> DetailRequested;
+        /// <summary>从详情页发起点单。</summary>
+        public void OrderItem(PackItem item) { OnRowChosen(item); }
+        /// <summary>当前列表里的第 i 项（详情页切上/下一道用）。</summary>
+        public List<PackItem> Items { get { return _items; } }
+        public Image CoverOf(int i) { return (i >= 0 && i < _covers.Count) ? _covers[i] : null; }
 
         public GuildMenuForm(Settings st, PackContext ctx)
         {
             _st = st; _ctx = ctx;
-            Text = L.T("今日菜单 · 冒险者工会");
+            Text = L.T("今日菜单 · 星环委托所");
             StartPosition = FormStartPosition.CenterParent;
             ClientSize = new Size(1100, 720);
             MinimumSize = new Size(880, 560);
@@ -125,17 +132,7 @@ namespace Zogos
             DoubleBuffered = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
-            try
-            {
-                Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("Zogos.GuildMenuBg.png");
-                if (s != null)
-                {
-                    using (s)
-                    using (Image tmp = Image.FromStream(s))
-                        _bg = new Bitmap(tmp);
-                }
-            }
-            catch { }
+            _bg = GuildData.LoadResImage("Zogos.MenuStar.png");
 
             Resize += delegate(object s, EventArgs e) { _sheetDirty = true; Invalidate(); };
             Shown += delegate(object s, EventArgs e) { StartIntro(); };
@@ -227,6 +224,15 @@ namespace Zogos
         }
 
         // ── 鼠标 ───────────────────────────────────────────────
+        /// <summary>第 i 行「点单」红章的客户区矩形（sheet 位图坐标 → 窗口坐标）。</summary>
+        private Rectangle OrderBtnClientRect(int i)
+        {
+            int ry = 16 + _listTop - _sheetY + i * RowH - _scroll;
+            int right = ROW_RIGHT();
+            Rectangle btn = new Rectangle(right - 62, ry + 28, 62, 30);
+            return new Rectangle(btn.X - 16 + _sheetX, btn.Y - 16 + _sheetY, btn.Width, btn.Height);
+        }
+
         private int HitRow(Point p)
         {
             if (p.X < _listX || p.X > _listX + _listW) return -1;
@@ -273,7 +279,11 @@ namespace Zogos
                 return;
             }
             int hr = HitRow(e.Location);
-            if (hr >= 0 && hr < _items.Count) OnRowChosen(_items[hr]);
+            if (hr >= 0 && hr < _items.Count)
+            {
+                if (OrderBtnClientRect(hr).Contains(e.Location)) OnRowChosen(_items[hr]);
+                else if (DetailRequested != null) DetailRequested(_items[hr], hr < _covers.Count ? _covers[hr] : null);
+            }
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
@@ -379,7 +389,7 @@ namespace Zogos
                 int padX = 46;
                 // 左上角小字 + 右上角「刷新」小钮
                 using (SolidBrush b = new SolidBrush(InkSub))
-                    g.DrawString(L.T("冒 险 者 工 会"), FHead, b, new RectangleF(paper.X + padX, paper.Y + 22, 200, 20));
+                    g.DrawString(L.T("星 环 委 托 所"), FHead, b, new RectangleF(paper.X + padX, paper.Y + 22, 200, 20));
                 {
                     Rectangle rb = new Rectangle(_refreshRect.X - _sheetX + 16, _refreshRect.Y - _sheetY + 16, _refreshRect.Width, _refreshRect.Height);
                     using (GraphicsPath rp = Draw.Round(rb, 6))
@@ -472,7 +482,9 @@ namespace Zogos
                         g.DrawString(L.T("— 点单须知：极简包不含游戏本体，请先备好本体、或先导入对应版本的整合包 —"), FNotice, b,
                             new RectangleF(paper.X + padX, fy + 4, paper.Width - padX * 2, 20), sf);
                         g.DrawString(L.T("— 菜单由 A1酱 上架；定制委托提交后，请等 A1酱 完成委托并上架到菜单，再来这里点单 —"), FNotice, b,
-                            new RectangleF(paper.X + padX, fy + 24, paper.Width - padX * 2, 20), sf);
+                            new RectangleF(paper.X + padX, fy + 22, paper.Width - padX * 2, 19), sf);
+                        g.DrawString(L.T("— 点一行即可翻开详情页看完整简介；点右侧红章「点单」才领取极简包 —"), FNotice, b,
+                            new RectangleF(paper.X + padX, fy + 40, paper.Width - padX * 2, 19), sf);
                     }
                 }
             }
@@ -571,7 +583,12 @@ namespace Zogos
             // 小章「极简包」
             using (StringFormat sf = new StringFormat()) { sf.Alignment = StringAlignment.Far; sf.LineAlignment = StringAlignment.Center; sf.FormatFlags = StringFormatFlags.NoWrap;
                 using (SolidBrush b4 = new SolidBrush(Color.FromArgb(170, 148, 116, 78)))
-                    g.DrawString(L.T("极简包"), FTiny, b4, new RectangleF(btn.Left - 10, ry + 44, btnW + 10, 16), sf);
+                    g.DrawString(L.T("极简包"), FTiny, b4, new RectangleF(btn.Left - 10, ry + 42, btnW + 10, 15), sf);
+            }
+            // 点整行 → 翻开详情页
+            using (StringFormat sf = new StringFormat()) { sf.Alignment = StringAlignment.Far; sf.LineAlignment = StringAlignment.Center; sf.FormatFlags = StringFormatFlags.NoWrap;
+                using (SolidBrush b5 = new SolidBrush(hot ? StampRed : Color.FromArgb(190, 150, 110, 70)))
+                    g.DrawString(L.T("查看详情 ›"), FTiny, b5, new RectangleF(btn.Left - 10, ry + 58, btnW + 10, 16), sf);
             }
 
             // 「点单」红章
